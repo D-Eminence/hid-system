@@ -1,5 +1,6 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { failureOf } from '../common/broken-requests';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
 
@@ -84,7 +85,7 @@ export class DatabaseService implements OnApplicationShutdown {
         set_config('app.facility_id','',true),set_config('app.membership_id','',true)`,
         [auth.subject,auth.accountId,auth.patientId,auth.sessionId,auth.expiresAt,correlationId]);
       const result=await operation(client);await client.query('commit');return result;
-    } catch(error) {await client.query('rollback').catch((failure: Error) => { unusable = failure; throw failure; });throw error;} finally {client.release(unusable);}
+    } catch(error) {await client.query('rollback').catch((failure: Error) => { unusable = failure; throw failure; });throw failureOf(error);} finally {client.release(unusable);}
   }
 
   /**
@@ -154,7 +155,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       client.release(unusable);
     }
@@ -179,7 +180,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       client.release(unusable);
     }

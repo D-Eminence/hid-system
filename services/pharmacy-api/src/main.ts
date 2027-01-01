@@ -7,8 +7,10 @@ import cookieParser from 'cookie-parser';
 import type { Express } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { answerBrokenBody, originDenied, refuseTooDeep } from './common/broken-requests';
 import { ProblemDetailsFilter } from './common/problem';
 import { preventResponseCaching } from './common/response-security.middleware';
+import { sayWhyNotStarted } from './common/start-refusal';
 import { createValidationPipe } from './common/validation-pipe';
 import { getEnvironment } from './config/environment';
 
@@ -34,7 +36,7 @@ async function bootstrap(): Promise<void> {
     origin: (origin: string | undefined,
       callback: (error: Error | null, allow?: boolean) => void) => {
       if (!origin || allowedOrigins.has(origin)) callback(null, true);
-      else callback(new Error('Origin is not permitted'), false);
+      else callback(originDenied(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'OPTIONS'],
@@ -43,6 +45,7 @@ async function bootstrap(): Promise<void> {
     exposedHeaders: ['location', 'x-correlation-id'],
     maxAge: 600,
   });
+  app.use(answerBrokenBody, refuseTooDeep);
   app.useGlobalPipes(createValidationPipe());
   app.useGlobalFilters(new ProblemDetailsFilter());
   app.useGlobalInterceptors(new ErrorReportingInterceptor());
@@ -51,4 +54,4 @@ async function bootstrap(): Promise<void> {
   Logger.log(`Listening at ${await app.getUrl()}`, 'Bootstrap');
 }
 
-void bootstrap();
+void bootstrap().catch(sayWhyNotStarted);

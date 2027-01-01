@@ -81,7 +81,7 @@ describe('single sign-on configuration (ADR-070)', () => {
     ['the administration host with a port', { entries: [{ ...labEntry, host: 'admin:8080' }],
       credentials: { lab: { private_jwk: privateJwk } }, CORS_ORIGINS: `${CORS},https://admin:8080` }, 'administration host'],
     ['a mistyped host', { entries: [{ ...labEntry, host: 'lba.sso-config.invalid' }],
-      credentials: { lab: { private_jwk: privateJwk } } }, 'https://lba.sso-config.invalid is not one of CORS_ORIGINS'],
+      credentials: { lab: { private_jwk: privateJwk } } }, 'its address is not one of CORS_ORIGINS'],
     // The patients' site is for patients only (2 November 2026), and each staff product signs in on its own host.
     ['a staff client on the patients’ site', { entries: [{ ...labEntry, host: PORTAL }],
       credentials: { lab: { private_jwk: privateJwk } } }, 'is the patients\' site, which has no staff sign-in: the lab client belongs on lab.'],

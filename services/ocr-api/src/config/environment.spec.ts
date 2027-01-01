@@ -1,3 +1,4 @@
+import { StartRefused } from '../common/start-refusal';
 import { getEnvironment, resetEnvironmentForTests } from './environment';
 
 const required = {
@@ -11,8 +12,13 @@ const required = {
 };
 
 describe('OCR environment', () => {
+  const original = { ...process.env };
   beforeEach(() => { Object.assign(process.env, required); delete process.env.PORT; resetEnvironmentForTests(); });
-  afterEach(() => { resetEnvironmentForTests(); });
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+    Object.assign(process.env, original);
+    resetEnvironmentForTests();
+  });
 
   it('uses the reserved standalone port', () => {
     expect(getEnvironment().PORT).toBe(3005);
@@ -44,7 +50,7 @@ describe('OCR environment', () => {
     expect(() => getEnvironment()).toThrow(/EHR_INTERNAL_SERVICE_TOKEN/);
   });
 
-  it('rejects production database URL TLS overrides and a global bypass', () => {
+  const production = (): void => {
     Object.assign(process.env, {
       ...required, NODE_ENV: 'production', OCR_DATABASE_URL: 'postgresql://ocr:test@db.example/hid',
       DATABASE_SSL: 'true', DATABASE_SSL_ROOT_CERT_BASE64: 'trusted-ca',
@@ -58,6 +64,29 @@ describe('OCR environment', () => {
       PHARMACY_API_URL: 'https://pharmacy.example', PHARMACY_SERVICE_IDENTITY_MODE: 'jwt',
       PHARMACY_OCR_WORKLOAD_TOKEN_FILE: '/var/run/secrets/pharmacy.jwt',
     });
+  };
+
+  it.each([
+    'OCR_DATABASE_URL',
+    'IDENTITY_API_URL',
+    'EHR_API_URL',
+    'LAB_API_URL',
+    'PHARMACY_API_URL',
+  ])('names %s in production when its address cannot be read, without what it holds', (name) => {
+    for (const held of ['https://made-up:pa#ss/word@db.example:5432/hid', 'made-up.example']) {
+      production();
+      process.env[name] = held;
+      resetEnvironmentForTests();
+      let refusal: unknown;
+      try { getEnvironment(); } catch (error) { refusal = error; }
+      expect(refusal).toBeInstanceOf(StartRefused);
+      expect((refusal as Error).message).toContain(name.replace('OCR_DATABASE_URL', 'DATABASE_URL'));
+      expect((refusal as Error).message).not.toMatch(/made-up|pa#ss/);
+    }
+  });
+
+  it('rejects production database URL TLS overrides and a global bypass', () => {
+    production();
     process.env.OCR_DATABASE_URL += '?sslmode=no-verify'; resetEnvironmentForTests();
     expect(() => getEnvironment()).toThrow(/must not override/);
     process.env.OCR_DATABASE_URL = 'postgresql://ocr:test@db.example/hid';

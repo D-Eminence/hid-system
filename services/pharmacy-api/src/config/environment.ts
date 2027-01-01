@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { StartRefused } from '../common/start-refusal';
 
 const emptyToUndefined = (value: unknown) => typeof value === 'string' && value.trim() === '' ? undefined : value;
 const optionalString = z.preprocess(emptyToUndefined, z.string().trim().min(1).optional());
@@ -19,6 +20,7 @@ function validProxy(value: string): boolean {
 }
 
 function databaseUrlOverridesTls(connectionString: string): boolean {
+  if (!URL.canParse(connectionString)) return false; // the setting's own check says so
   const url = new URL(connectionString);
   return ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation']
     .some((parameter) => url.searchParams.has(parameter));
@@ -98,7 +100,7 @@ const environmentSchema = z.object({
     for (const [key, value] of [['IDENTITY_API_URL', environment.IDENTITY_API_URL],
       ['PHARMACY_WORKLOAD_ISSUER_URL', environment.PHARMACY_WORKLOAD_ISSUER_URL],
       ['PHARMACY_WORKLOAD_JWKS_URL', environment.PHARMACY_WORKLOAD_JWKS_URL]] as const) {
-      if (value && new URL(value).protocol !== 'https:') context.addIssue({ code: 'custom', path: [key],
+      if (value && URL.canParse(value) && new URL(value).protocol !== 'https:') context.addIssue({ code: 'custom', path: [key],
         message: `${key} must use HTTPS in production` });
     }
     for (const origin of environment.CORS_ORIGINS.split(',').map((value) => value.trim())) {
@@ -121,7 +123,7 @@ export function getEnvironment(): Environment {
   if (cachedEnvironment) return cachedEnvironment;
   const result = environmentSchema.safeParse({ ...process.env,
     DATABASE_URL: process.env.PHARMACY_DATABASE_URL ?? process.env.DATABASE_URL });
-  if (!result.success) throw new Error(`Invalid Pharmacy configuration: ${result.error.issues
+  if (!result.success) throw new StartRefused(`Invalid Pharmacy configuration: ${result.error.issues
     .map((issue) => `${issue.path.join('.') || 'environment'}: ${issue.message}`).join('; ')}`);
   cachedEnvironment = result.data;
   return result.data;

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req }
   from '@nestjs/common';
+import { isCalendarDay } from '../common/broken-requests';
 import { FacilityOptional, NoAudit, Public } from '../common/decorators';
 import { requestDigest, requireIdempotencyKey } from '../common/idempotency';
 import { requireRequestContext, type DataAccessContext, type HidRequest } from '../common/request-context';
@@ -63,7 +64,7 @@ function whole(query: QueryValues, field: string, min: number, max: number): num
 function day(query: QueryValues, field = 'date'): string | null {
   const value = query[field];
   if (value === undefined || value === '') return null;
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw billingProblem('VALIDATION_FAILED', { field });
+  if (!isCalendarDay(value)) throw billingProblem('VALIDATION_FAILED', { field });
   return value;
 }
 

@@ -1,6 +1,7 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { QueryResultRow } from 'pg';
+import { storable, storableJson } from '../common/broken-requests';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
@@ -149,6 +150,7 @@ export class AuditService {
     }
   }
 
+  /** Whatever the request held, its row is saved: a purpose or a reason can hold a character that the database refuses. */
   private values(event: AuditEventInput): unknown[] {
     return [
       event.correlationId,
@@ -167,10 +169,10 @@ export class AuditService {
       event.reason?.trim() ?? null,
       event.sourceIp ?? null,
       event.userAgent?.slice(0, 512) ?? null,
-      JSON.stringify(event.details ?? {}),
+      storableJson(event.details ?? {}),
       event.provenance ?? 'application',
       event.sourceSystem ?? 'ehr-api',
-    ];
+    ].map(storable);
   }
 
   private assertActorFacility(event: AuditEventInput): void {

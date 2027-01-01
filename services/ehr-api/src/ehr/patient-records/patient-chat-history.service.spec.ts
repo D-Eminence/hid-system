@@ -26,6 +26,10 @@ describe('Source-aware patient chat history',()=>{
   const read=await s.history.read(request);expect(read.exchanges).toHaveLength(1);expect(JSON.stringify(read)).not.toContain('hash');
   expect((await s.history.context(request,'generation-a')).bindings).toEqual([binding(prescription)]);
  });
+ it('saves an answer whatever the model wrote in it, with the sign for an unreadable character',async()=>{
+  const s=setup();await s.history.save(request,'generation-a','Which medicine?',{...reply,answer:'Medicine\0 \ud83d [1].'});
+  expect(s.rows[0]!.reply).toMatchObject({answer:'Medicine\ufffd \ufffd [1].'});
+ });
  it('rejects cleared generations before storing a reply',async()=>{
   const s=setup();await expect(s.history.save(request,'cleared','Question',reply)).rejects.toThrow('conversation was cleared');expect(s.rows).toHaveLength(0);
  });

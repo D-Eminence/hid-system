@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { storableJson } from '../../common/broken-requests';
 import { DomainProblem } from '../../common/problem';
 import type { HidRequest } from '../../common/request-context';
 import { AuditService } from '../../audit/audit.service';
@@ -53,7 +54,7 @@ export class StaffChatHistoryService {
         await this.run(scope, request, 'history.save', async client => {
           this.generation(await this.lock(client, scope.patientId), generation);
           await client.query(`insert into ehr.staff_chat_messages(patient_id,generation,question,reply,source_bindings)
-            values($1,$2,$3,$4::jsonb,$5::jsonb)`, [scope.patientId, generation, question, JSON.stringify(safeReply), JSON.stringify([...bindings.values()])]);
+            values($1,$2,$3,$4::jsonb,$5::jsonb)`, [scope.patientId, generation, question, storableJson(safeReply), JSON.stringify([...bindings.values()])]);
           await this.prune(client, scope.patientId);
         });
       },

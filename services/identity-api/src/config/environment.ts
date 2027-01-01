@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { ssoConfigurationIssues } from '../auth/sso/sso-config';
+import { StartRefused } from '../common/start-refusal';
 
 /**
  * A bounded count limit (an outreach volunteer's, or patient sign-ups or NIN
@@ -60,6 +61,7 @@ function validProxyCidr(value: string): boolean {
 }
 
 function databaseUrlOverridesTls(connectionString: string): boolean {
+  if (!URL.canParse(connectionString)) return false; // the setting's own check says so
   const url = new URL(connectionString);
   return ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation']
     .some((parameter) => url.searchParams.has(parameter));
@@ -434,10 +436,10 @@ const environmentSchema = z.object({
     for (const key of ['QOREID_CLIENT_ID', 'QOREID_CLIENT_SECRET'] as const) {
       if (!environment[key]) context.addIssue({ code: 'custom', path: [key], message: `${key} is required when QoreID verification is enabled` });
     }
-    const qoreIdUrl = new URL(environment.QOREID_BASE_URL);
-    if (qoreIdUrl.origin !== 'https://api.qoreid.com'
+    const qoreIdUrl = URL.canParse(environment.QOREID_BASE_URL) ? new URL(environment.QOREID_BASE_URL) : null;
+    if (qoreIdUrl && (qoreIdUrl.origin !== 'https://api.qoreid.com'
       || qoreIdUrl.username || qoreIdUrl.password
-      || qoreIdUrl.pathname !== '/' || qoreIdUrl.search || qoreIdUrl.hash) {
+      || qoreIdUrl.pathname !== '/' || qoreIdUrl.search || qoreIdUrl.hash)) {
       context.addIssue({ code: 'custom', path: ['QOREID_BASE_URL'], message: 'Enabled QoreID verification must use the approved QoreID API origin' });
     }
   }
@@ -478,7 +480,7 @@ const environmentSchema = z.object({
       if (environment[key]) context.addIssue({ code: 'custom', path: [key], message: 'Local service tokens are forbidden in production' });
     }
     for (const url of ['WORKLOAD_ISSUER_URL', 'WORKLOAD_JWKS_URL', 'OIDC_ISSUER_URL', 'OIDC_JWKS_URL'] as const) {
-      if (environment[url] && new URL(environment[url]).protocol !== 'https:') context.addIssue({ code: 'custom', path: [url], message: `${url} must use HTTPS in production` });
+      if (environment[url] && URL.canParse(environment[url]) && new URL(environment[url]).protocol !== 'https:') context.addIssue({ code: 'custom', path: [url], message: `${url} must use HTTPS in production` });
     }
     const origins = environment.CORS_ORIGINS.split(',').map((origin) => origin.trim());
     for (const origin of origins) {
@@ -497,14 +499,14 @@ const environmentSchema = z.object({
     if (!environment.HID_DEPLOYMENT_ENV) context.addIssue({ code: 'custom', path: ['HID_DEPLOYMENT_ENV'], message: 'A production or staging deployment profile is required' });
     if (environment.TURNSTILE_MODE !== 'required') context.addIssue({ code: 'custom', path: ['TURNSTILE_MODE'], message: 'Turnstile is required for public production authentication' });
     if (!environment.TURNSTILE_SECRET_KEY) context.addIssue({ code: 'custom', path: ['TURNSTILE_SECRET_KEY'], message: 'The server-only Turnstile secret is required in production' });
-    if (new URL(environment.TURNSTILE_SITEVERIFY_URL).origin !== 'https://challenges.cloudflare.com') context.addIssue({ code: 'custom', path: ['TURNSTILE_SITEVERIFY_URL'], message: 'Production Turnstile validation must use Cloudflare Siteverify' });
+    if (URL.canParse(environment.TURNSTILE_SITEVERIFY_URL) && new URL(environment.TURNSTILE_SITEVERIFY_URL).origin !== 'https://challenges.cloudflare.com') context.addIssue({ code: 'custom', path: ['TURNSTILE_SITEVERIFY_URL'], message: 'Production Turnstile validation must use Cloudflare Siteverify' });
     if (!environment.TRUST_PROXY_CIDRS) context.addIssue({ code: 'custom', path: ['TRUST_PROXY_CIDRS'], message: 'Approved reverse-proxy CIDRs are required in production' });
     else if (environment.TRUST_PROXY_CIDRS.split(',').map((value) => value.trim()).some((value) => !validProxyCidr(value))) context.addIssue({ code: 'custom', path: ['TRUST_PROXY_CIDRS'], message: 'TRUST_PROXY_CIDRS must contain only explicit IP addresses or CIDR ranges' });
     if (!environment.OTP_HMAC_KEY_B64) context.addIssue({ code: 'custom', path: ['OTP_HMAC_KEY_B64'], message: 'The server-only OTP HMAC key is required in production' });
     if (!environment.CONTACT_LOOKUP_HMAC_KEY_B64) context.addIssue({ code: 'custom', path: ['CONTACT_LOOKUP_HMAC_KEY_B64'], message: 'The server-only contact lookup key is required in production' });
     if (environment.NOTIFICATION_SERVICE_IDENTITY_MODE !== 'jwt') context.addIssue({ code: 'custom', path: ['NOTIFICATION_SERVICE_IDENTITY_MODE'], message: 'Production Identity-to-Notification calls require JWT workload identity' });
     if (environment.NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN) context.addIssue({ code: 'custom', path: ['NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN'], message: 'Local Notification service tokens are forbidden in production' });
-    if (new URL(environment.NOTIFICATION_API_URL).protocol !== 'https:') context.addIssue({ code: 'custom', path: ['NOTIFICATION_API_URL'], message: 'Production Notification API URL must use HTTPS' });
+    if (URL.canParse(environment.NOTIFICATION_API_URL) && new URL(environment.NOTIFICATION_API_URL).protocol !== 'https:') context.addIssue({ code: 'custom', path: ['NOTIFICATION_API_URL'], message: 'Production Notification API URL must use HTTPS' });
   }
 });
 
@@ -526,7 +528,7 @@ export function getEnvironment(): Environment {
   const result = environmentSchema.safeParse(process.env);
   if (!result.success) {
     const details = result.error.issues.map((issue) => `${issue.path.join('.') || 'environment'}: ${issue.message}`).join('; ');
-    throw new Error(`Invalid Identity service configuration: ${details}`);
+    throw new StartRefused(`Invalid Identity service configuration: ${details}`);
   }
   cachedEnvironment = result.data;
   return result.data;

@@ -1,3 +1,4 @@
+import { StartRefused } from '../common/start-refusal';
 import { getEnvironment, PROVIDER_SELF_SERVICE_QOREID_DAILY_CAP_DEFAULT, resetEnvironmentForTests } from './environment';
 
 describe('Identity production database transport', () => {
@@ -28,6 +29,28 @@ describe('Identity production database transport', () => {
       NOTIFICATION_IDENTITY_WORKLOAD_TOKEN_FILE: '/var/run/secrets/notification.jwt',
     });
   }
+
+  it.each([
+    'DATABASE_URL',
+    'QOREID_BASE_URL',
+    'NOTIFICATION_API_URL',
+    'TURNSTILE_SITEVERIFY_URL',
+    'OIDC_ISSUER_URL',
+    'OIDC_JWKS_URL',
+    'WORKLOAD_ISSUER_URL',
+    'WORKLOAD_JWKS_URL',
+  ])('names %s in production when its address cannot be read, without what it holds', (name) => {
+    for (const held of ['https://made-up:pa#ss/word@db.example:5432/hid', 'made-up.example']) {
+      production(); Object.assign(process.env, { QOREID_ENABLED: 'true', QOREID_CLIENT_ID: 'x', QOREID_CLIENT_SECRET: 'x' });
+      process.env[name] = held;
+      resetEnvironmentForTests();
+      let refusal: unknown;
+      try { getEnvironment(); } catch (error) { refusal = error; }
+      expect(refusal).toBeInstanceOf(StartRefused);
+      expect((refusal as Error).message).toContain(name);
+      expect((refusal as Error).message).not.toMatch(/made-up|pa#ss/);
+    }
+  });
 
   it('falls back to the outreach Health ID per-volunteer defaults for an unset or invalid value, never 0 or no limit', () => {
     const defaults = { OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX: 120, OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: 1000,

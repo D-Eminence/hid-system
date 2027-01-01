@@ -1,5 +1,6 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { failureOf } from '../common/broken-requests';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
 
@@ -129,7 +130,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       // Released with an error, the client is closed and the pool opens another one in its place.
       client.release(unusable);
@@ -155,7 +156,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       // Released with an error, the client is closed and the pool opens another one in its place.
       client.release(unusable);

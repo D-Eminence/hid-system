@@ -9,6 +9,7 @@ import { PatientRecordsService } from './patient-records.service';
 import { getEnvironment } from '../../config/environment';
 import type { HidRequest } from '../../common/request-context';
 import { evidence,type Evidence } from './patient-evidence.types';
+import { storable } from '../../common/broken-requests';
 import { DomainProblem } from '../../common/problem';
 import type { EvidenceAudience } from './patient-evidence.query';
 
@@ -121,7 +122,7 @@ export class PatientAttachmentTextService {
             digest.update(part);parts.push(Buffer.from(part));
           }
           if(size!==Number(row.size_bytes)||digest.digest('hex')!==String(row.sha256_hex).trim())throw new Error('Text integrity mismatch');
-          const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts));
+          const text=storable(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts)));
           const fresh=await access.authorize(request);
           await this.insert(request,row,fresh,access,{status:text.length>200000?'partial':text.trim()?'ready':'unreadable',job_id:'text-'+token.slice(0,59),extracted_text:text.slice(0,200000),page_count:1});
           continue;
@@ -143,7 +144,7 @@ export class PatientAttachmentTextService {
       const result=await this.client.send(new GetDocumentTextDetectionCommand({JobId:row.job_id,NextToken:row.next_token??undefined,MaxResults:1000}),{abortSignal:signal});
       if(result.JobStatus==='IN_PROGRESS')continue;
       const extracted=readableLines(result.Blocks??[]);
-      const text=[row.extracted_text,extracted.text].filter(Boolean).join('\n');
+      const text=storable([row.extracted_text,extracted.text].filter(Boolean).join('\n'));
       const status=result.JobStatus==='FAILED'?'failed':text.length>200000?'partial':result.NextToken?'processing':
         result.JobStatus==='PARTIAL_SUCCESS'?'partial':text.replace(/Page \S+:|\[Unclear line omitted\]/g,'').trim()?'ready':'unreadable';
       const fresh=await access.authorize(request);

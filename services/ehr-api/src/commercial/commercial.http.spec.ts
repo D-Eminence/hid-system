@@ -205,6 +205,10 @@ describe('patient billing over HTTP: every route with a body, through the global
       ['POST', 'shifts', { openingCashKobo: '100000' }, 'openingCashKobo'],
       ['POST', `shifts/${shiftId}/close`, { countedCashKobo: 1.5, expectedVersion: 1 }, 'countedCashKobo'],
       ['POST', `bills/${billId}/online-payment-links`, { amountKobo: 0 }, 'amountKobo'],
+      // A day that doesn't exist was an outage before (503).
+      ['GET', 'bills?date=2026-02-30', undefined, 'date'],
+      ['GET', 'bills/summary?date=9999-99-99', undefined, 'date'],
+      ['GET', 'shifts?date=0000-01-01', undefined, 'date'],
     ];
     for (const [method, path, body, field] of refusals) {
       const answer = await send(method, path, body);

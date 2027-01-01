@@ -1,5 +1,6 @@
 import { Injectable, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { failureOf } from '../common/broken-requests';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
 import { forgetPatientRecordLink, PATIENT_RECORD_IDS_PRESENT_SQL,
@@ -200,7 +201,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       forgetPatientRecordLink(client);
       client.release(unusable);
@@ -239,7 +240,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       client.release(unusable);
     }
@@ -264,7 +265,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       client.release(unusable);
     }
@@ -292,7 +293,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally { client.release(unusable); }
   }
 
@@ -319,7 +320,7 @@ export class DatabaseService implements OnApplicationShutdown {
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
-      throw error;
+      throw failureOf(error);
     } finally {
       client.release(unusable);
     }

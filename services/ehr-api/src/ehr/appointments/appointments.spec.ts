@@ -199,6 +199,9 @@ describe('APPT-1 appointments (0155, 0156)', () => {
         'query');
       expect(query).toMatchObject({ day: '2026-12-03', status: ['booked', 'no_show'], limit: 20 });
       await expect(validate(ListAppointmentsQueryDto, { day: '2026-12-03', status: 'gone' }, 'query')).rejects.toBeDefined();
+      for (const day of ['2026-02-30', '0000-01-01', '9999-99-99']) {
+        await expect(validate(ListAppointmentsQueryDto, { day }, 'query')).rejects.toBeDefined();
+      }
     });
   });
 

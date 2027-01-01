@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
+import { StartRefused } from '../common/start-refusal';
 
 /**
  * ID-8a (0174): merge requests and the review list. A member asks to merge
@@ -144,7 +145,7 @@ export class PatientMergeStartupCheck implements OnModuleInit {
         // No SQL diagnostics or identifiers may enter service logs.
         this.logger.warn({ event: 'identity.patient_merge.startup_check_unavailable', attempt });
         if (attempt >= PATIENT_MERGE_STARTUP_ATTEMPTS) {
-          throw new Error(`PATIENT_MERGE_REQUESTS_ENABLED is true${approve ? ' (and PATIENT_MERGE_APPROVE_ENABLED)' : ''}, `
+          throw new StartRefused(`PATIENT_MERGE_REQUESTS_ENABLED is true${approve ? ' (and PATIENT_MERGE_APPROVE_ENABLED)' : ''}, `
             + `but whether ${approve ? '0174\'s and 0175\'s' : '0174\'s'} functions and grants are there `
             + `could not be read after ${PATIENT_MERGE_STARTUP_ATTEMPTS} attempts: Identity does not start without that answer`);
         }
@@ -155,11 +156,11 @@ export class PatientMergeStartupCheck implements OnModuleInit {
     const missing0174 = missing.filter((signature) => (PATIENT_MERGE_FUNCTIONS as readonly string[]).includes(signature));
     const missing0175 = missing.filter((signature) => !(PATIENT_MERGE_FUNCTIONS as readonly string[]).includes(signature));
     if (missing0174.length > 0) {
-      throw new Error(`PATIENT_MERGE_REQUESTS_ENABLED is true, but the Identity runtime cannot execute ${missing0174.join(', ')}: `
+      throw new StartRefused(`PATIENT_MERGE_REQUESTS_ENABLED is true, but the Identity runtime cannot execute ${missing0174.join(', ')}: `
         + 'apply migration 0174 and its grants, or set PATIENT_MERGE_REQUESTS_ENABLED=false');
     }
     if (missing0175.length > 0) {
-      throw new Error(`PATIENT_MERGE_APPROVE_ENABLED is true, but the Identity runtime cannot execute ${missing0175.join(', ')}: `
+      throw new StartRefused(`PATIENT_MERGE_APPROVE_ENABLED is true, but the Identity runtime cannot execute ${missing0175.join(', ')}: `
         + 'apply migration 0175 and its grants, or set PATIENT_MERGE_APPROVE_ENABLED=false');
     }
   }

@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { ActorContext, FacilityAssignment } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
+import { StartRefused } from '../common/start-refusal';
 
 /**
  * A staff member's chosen facility, kept per sign-in (0129, port of main 0089;
@@ -84,12 +85,12 @@ export class FacilitySelectionStartupCheck implements OnModuleInit {
       return;
     }
     if (row?.present === false) {
-      throw new Error(`STAFF_FACILITY_SELECTION_MODE is ${mode}, but ${FACILITY_SELECTION_TABLE} does not exist: `
+      throw new StartRefused(`STAFF_FACILITY_SELECTION_MODE is ${mode}, but ${FACILITY_SELECTION_TABLE} does not exist: `
         + 'apply migration 0129 first, or set STAFF_FACILITY_SELECTION_MODE=off');
     }
     const missing = PRIVILEGES.filter(([, column]) => row?.[column] === false).map(([privilege]) => privilege);
     if (missing.length > 0) {
-      throw new Error(`STAFF_FACILITY_SELECTION_MODE is ${mode}, but the Identity runtime lacks ${missing.join(', ')} `
+      throw new StartRefused(`STAFF_FACILITY_SELECTION_MODE is ${mode}, but the Identity runtime lacks ${missing.join(', ')} `
         + `on ${FACILITY_SELECTION_TABLE}: apply migration 0129's grants, or set STAFF_FACILITY_SELECTION_MODE=off`);
     }
   }

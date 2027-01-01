@@ -1,3 +1,4 @@
+import { StartRefused } from '../common/start-refusal';
 import { getEnvironment, resetEnvironmentForTests } from './environment';
 
 describe('EHR production database transport', () => {
@@ -27,6 +28,27 @@ describe('EHR production database transport', () => {
       STORAGE_MODE: 's3', S3_BUCKET: 'hid-documents', S3_REGION: 'eu-west-1', S3_KMS_KEY_ID: 'kms-key',
     });
   }
+
+  it.each([
+    'DATABASE_URL',
+    'WORKLOAD_DATABASE_URL',
+    'IDENTITY_API_URL',
+    'LAB_API_URL',
+    'PHARMACY_API_URL',
+    'EHR_WORKLOAD_ISSUER_URL',
+    'EHR_WORKLOAD_JWKS_URL',
+  ])('names %s in production when its address cannot be read, without what it holds', (name) => {
+    for (const held of ['https://made-up:pa#ss/word@db.example:5432/hid', 'made-up.example']) {
+      production();
+      process.env[name] = held;
+      resetEnvironmentForTests();
+      let refusal: unknown;
+      try { getEnvironment(); } catch (error) { refusal = error; }
+      expect(refusal).toBeInstanceOf(StartRefused);
+      expect((refusal as Error).message).toContain(name);
+      expect((refusal as Error).message).not.toMatch(/made-up|pa#ss/);
+    }
+  });
 
   it('rejects primary and workload URL TLS overrides plus a global bypass', () => {
     production(); process.env.DATABASE_URL += '?sslmode=no-verify'; resetEnvironmentForTests();
