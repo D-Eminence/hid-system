@@ -5,7 +5,7 @@ import type { DataAccessContext } from '../../common/request-context';
 import { DOCUMENT_LIST_SQL } from '../../documents/document.service';
 import { DatabaseService } from '../../database/database.service';
 import { ALLERGY_CORRECTION_READ_SQL, ALLERGY_LIST_SQL, AllergiesService } from '../allergies/allergies.service';
-import { PATIENT_OWN_ALLERGIES_SQL, ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, EMERGENCY_ALLERGIES_SQL, patientReportedAllergies,
+import { PATIENT_OWN_ALLERGIES_SQL, ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, CHAT_ALLERGIES_SQL, EMERGENCY_ALLERGIES_SQL, patientReportedAllergies,
 } from '../allergies/allergy-reader';
 import { ALLERGY_ACKNOWLEDGEMENTS_SQL, checkPrescriptionAllergies } from '../allergies/prescription-allergy-gate';
 import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, MERGED_RECORDS_SQL,
@@ -91,6 +91,7 @@ const LINKED_READS: [string, string, string][] = [
   ['emergency records: signed notes', EMERGENCY_RECORD_NOTES_SQL, '$1'],
   // F8: the staff chat's evidence.
   ['staff chat evidence', STAFF_EVIDENCE_QUERY, '$1'],
+  ['staff chat evidence: the chart\'s allergies', CHAT_ALLERGIES_SQL, '$1'],
   // Q1: the named corrections find their row (no lock) through the chart's record ids.
   ['allergy entered in error: the allergy', ALLERGY_CORRECTION_READ_SQL, '$2'],
   ['stop or hold: the prescription', correctionRecordSql('prescriptions', true), '$2'],

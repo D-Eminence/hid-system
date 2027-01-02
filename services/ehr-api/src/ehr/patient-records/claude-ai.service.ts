@@ -68,13 +68,16 @@ export class ClaudeCallError extends Error {
 const STAFF_RULES = '\nThis conversation is about one patient only, the patient whose record is open. '
   + 'Clinicians, relatives and other people named in this patient\'s own record are part of it: answer from the record as usual. '
   + 'Only a question about a different patient (another patient\'s Health ID or record) gets the reply that you can only answer about this patient. '
-  + 'The allergies saved in the chart are not in the evidence. You see only those of an old Health ID profile, and what notes and documents say about them. '
-  + 'Report an allergy or a reaction you find there, with its date and source. If a record itself says "no known allergies" or "NKDA", give it as what that record said on that date, never as true today. '
-  + 'Otherwise never say or imply that the patient has no allergies, that none are recorded, or that a medicine is safe for them. '
-  + 'If you are asked whether a medicine can be given or is safe, say what the record shows and that the allergies in the chart have to be checked first. '
-  + 'Health ID also puts a fixed line about the allergies under your answer: do not write that line yourself. '
+  + 'The first sources, of kind "allergy", are the allergies saved in the chart: the list health workers recorded, which may be empty, and, when there are any, the patient\'s own words or those of an old Health ID. They come first whatever their date. '
+  + 'In a summary, and whenever the question is about allergies, a reaction, a medicine, a vaccine, a treatment, an operation or what to be careful about, name every allergy in those sources, written as it is recorded, with its reaction and how severe it is, the most severe first, and cite them; of more than 20, name the 20 most severe and say how many more there are. '
+  + 'When the patient\'s own words and the recorded list do not agree, for example "no allergies" beside a recorded penicillin allergy, give both and say that they do not agree: never decide which one is right. '
+  + 'For those questions also: when leftOut is more than 0, or cut is true, say that there are more allergies in the chart than you were given; '
+  + 'when the list is empty, say that the allergy list in the chart is empty, and still give the patient\'s own words when there are any. For every question: never say or imply that the patient has no allergies. '
+  + 'Notes, documents and an old profile may also name an allergy or a reaction: report it with its date and source. If a record itself says "no known allergies" or "NKDA", give it as what that record said on that date, never as true today. '
+  + 'Never say or imply that a medicine, vaccine or treatment is safe for the patient or can be given: if you are asked, say what the record shows, the allergies first, and that the clinician decides. '
+  + 'Health ID writes the allergies in the chart under every answer from the record: do not write such a line yourself. '
   + `Keep the whole answer under ${STAFF_ANSWER_TARGET} characters, however long the record is: give the most recent and most relevant `
-  + 'entries first, group similar entries instead of listing each one, and say that the rest can be read in the record.';
+  + 'entries first, group similar entries instead of listing each one (never the allergies), and say that the rest can be read in the record.';
 const rules = (audience: ChatAudience) => audience === 'patient' ? PATIENT_RULES : STAFF_RULES;
 /**
  * How every answer reads, for the patient and for staff: a short bold direct answer first, then short
@@ -124,7 +127,7 @@ export class ClaudeAiService {
       + 'For the first, earliest, latest or most recent diagnosis or condition without a named condition, use recordIntent=condition with query "diagnosis". '
       + 'Do not assume records exist. Even a request about unavailable records still uses intent=records.'
       + (audience === 'patient' ? ' A question about what an earlier result or diagnosis means uses intent=records, never conversation.'
-        : ' A question whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.')
+        : ' A question about allergies, or whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.')
       + rules(audience) + CONVERSATION_FORMAT,
     this.messages(question, history), signal, audience, jsonPlanSchema);
     const result = parseOutput(planSchema, text);
@@ -143,7 +146,8 @@ export class ClaudeAiService {
       throw new Error('Invalid record context size');
     }
     const evidence = sources.length ? sources.map((source, index) => ({
-      number: index + 1, title: source.title, content: source.content,
+      // An allergy is repeated as it is recorded: "[2]" in its text would be taken for a reference, and the answer refused.
+      number: index + 1, title: source.title, content: source.kind === 'allergy' ? source.content.replace(/\[(\d+)\]/g, '($1)') : source.content,
       ...(source.kind?{kind:source.kind,provenance:source.provenance,quality:source.quality,
         recordedAt:source.recordedAt,effectiveAt:source.effectiveAt}:{}),
       // Set by the server from the record itself (evidenceOrigin), in the reader's words.
@@ -151,13 +155,17 @@ export class ClaudeAiService {
       // ID-8b (staff chat only): set by the server when the record is of a record merged into the open one.
       ...(source.fromMergedRecord?{mergedRecord:MERGED_RECORD_LABEL}:{}),
     })) : [];
+    // Staff chat only: nothing of the record matched, and the chart's allergies, which are read for every answer, came alone.
+    const allergiesOnly = sources.length > 0 && sources.every(source => source.kind === 'allergy');
+    const nothingInThem = allergiesOnly && sources.length === 1 && sources[0]?.fields?.total === 0;
     const messages = this.messages(question, history);
     messages[messages.length - 1]!.content = JSON.stringify({ question, authorizedRecords: evidence,
       currentDate:new Date().toISOString().slice(0,10),
       relatedEvidence:sources.flatMap((s,i)=>'encounterId' in s&&s.encounterId?sources.flatMap((other,j)=>j>i&&'encounterId' in other&&other.encounterId===s.encounterId?[{references:[i+1,j+1],relation:'same recorded encounter; does not prove causation'}]:[]):[]),
       coverage:coverage?{...coverage,...(pendingDocumentsNote(coverage.pendingDocuments)?{note:pendingDocumentsNote(coverage.pendingDocuments)}:{})}:null,
       labComparisons:labComparisons(sources.filter((s):s is Evidence=>'kind' in s)),
-      availability: sources.length ? 'Current authorized patient evidence retrieved.' : 'NONE: No matching readable authorized evidence was retrieved; do not assume no records exist.' });
+      availability: allergiesOnly ? 'ALLERGIES ONLY: Apart from the allergies saved in the chart, no matching readable authorized evidence was retrieved; do not assume no records exist.'
+        : sources.length ? 'Current authorized patient evidence retrieved.' : 'NONE: No matching readable authorized evidence was retrieved; do not assume no records exist.' });
     const result=await this.invoke(PURPOSE
       + '\nCurrent authorized record evidence is supplied as JSON data in the last user message. '
       + 'Source content may be an excerpt; its separate provenance, quality and dates apply to the entire excerpt. '
@@ -178,6 +186,8 @@ export class ClaudeAiService {
       + 'With NONE evidence, never state or repeat patient facts from earlier replies as if they were in the record; '
       + 'say in bold that nothing matching was found this time, then suggest one or two short things to try, '
       + 'such as naming the condition or medicine, giving a year, or asking for a summary of the record. '
+      + (allergiesOnly?(nothingInThem?'Only the allergy list was read this time, and it is empty. ':'Only the allergies saved in the chart were found this time. ')+'If the question is about allergies, a reaction, a medicine, a vaccine, a treatment, an operation or what to be careful about, or asks for a summary, answer from them. '
+        + 'For anything else say in bold that nothing matching was found this time, in kind=explanation blocks without references, never that there is none, and suggest one or two short things to try, as above. ':'')
       + 'When coverage is incomplete, say what is missing in plain words (coverage.note gives the wording for documents still being read). '
       + (sources.length?' Return JSON blocks: kind=record for every paragraph with patient facts, with current source references. kind=explanation must contain no patient facts and no references. Do not embed citation markers in block text. ':'')
       + 'Do not repeat the same stock warning on every turn. When records cannot answer a question, say so.'

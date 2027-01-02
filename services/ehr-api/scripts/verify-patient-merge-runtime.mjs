@@ -816,6 +816,11 @@ try {
   const chatNote = await chatSource('note', note.id);
   const chatResult = await chatSource('lab_result', result.id);
   const chatProfile = await chatSource('profile', target.id);
+  // One list for both records: each entry says that it is the source's, the list itself is the kept record's.
+  const chatAllergies = await chatSource('allergy', target.id);
+  assert.deepEqual([chatAllergies.id, 'fromMergedRecord' in chatAllergies, chatAllergies.fields?.total,
+    chatAllergies.fields?.allergies?.map(entry => [entry.substance, entry.severity, typeof entry.mergedRecord])],
+  [target.id, false, 1, [['Penicillin', 'severe', 'string']]], `the staff chat's allergies: ${JSON.stringify(chatAllergies)}`);
   assert.deepEqual([chatPrescription.kind, chatPrescription.id, chatPrescription.fromMergedRecord,
     chatPrescription.fields?.medication, chatNote.id, chatNote.fromMergedRecord, chatResult.id, chatResult.fromMergedRecord,
     chatResult.fields?.numericValue, chatProfile.id, 'fromMergedRecord' in chatProfile],
@@ -828,19 +833,19 @@ try {
       and action in ('ehr.staff.chat.evidence.read', 'lab.staff.chat.released-results.read') order by sequence_id`,
   [chatMark]);
   const chatAuditOf = action => chatAudit.filter(row => row.action === action);
-  // Four reads, so four rows of each action. The kept record holds no chat evidence of its own yet (its visit is
+  // Five reads, so five rows of each action. The kept record holds no chat evidence of its own yet (its visit is
   // open), so seven of the nine local rows are the source's (its note, first visit, diagnosis, medicine, reading and two
   // requests); the other two are both records' old Health ID details.
   assert.deepEqual([chatAuditOf('ehr.staff.chat.evidence.read').length,
-    chatAuditOf('lab.staff.chat.released-results.read').length], [4, 4],
+    chatAuditOf('lab.staff.chat.released-results.read').length], [5, 5],
   `the staff chat's audit rows: ${JSON.stringify(chatAudit)}`);
   assert(chatAudit.every(row => row.patient === target.id && row.details?.viaMerge === true
     && JSON.stringify(row.details?.sourcePatientIds) === JSON.stringify([source.id])),
   `the staff chat's reads are under the kept record and name the source: ${JSON.stringify(chatAudit)}`);
   assert(chatAuditOf('ehr.staff.chat.evidence.read').every(row => row.details.recordCount === 9
-    && row.details.complete === true), `the staff chat's evidence rows: ${JSON.stringify(chatAudit)}`);
+    && row.details.recordedAllergyCount === 1 && row.details.complete === true), `the staff chat's evidence rows: ${JSON.stringify(chatAudit)}`);
   evidence.staffChat = { read: 'GET /ehr/patients/:target/chat/sources/:kind/:id (no model call)',
-    fromMergedRecord: ['prescription', 'note', 'lab_result'], keptRecordProfile: 'not marked',
+    fromMergedRecord: ['prescription', 'note', 'lab_result'], keptRecordProfile: 'not marked', allergies: 'one list',
     sourceChat: '403 CHAT_ACCESS_DENIED', audit: { 'ehr.staff.chat.evidence.read': 'viaMerge, sourcePatientIds [source]',
       'lab.staff.chat.released-results.read': 'viaMerge, sourcePatientIds [source]' },
     coverage: 'not answered by the sources read (MERGED_DOCUMENTS_NOT_READ comes only with the chat\'s answer)' };

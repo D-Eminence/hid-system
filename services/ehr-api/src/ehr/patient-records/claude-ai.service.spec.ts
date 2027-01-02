@@ -145,9 +145,16 @@ describe('Direct Claude generation contract', () => {
     // A clinician asking about a doctor or a relative in this patient's own record is not refused.
     expect(planBody.system).toContain('Clinicians, relatives and other people named in this patient\'s own record are part of it');
     expect(planBody.system).toContain('Only a question about a different patient');
-    expect(planBody.system).toContain('Otherwise never say or imply that the patient has no allergies');
+    expect(planBody.system).toContain('name every allergy in those sources, written as it is recorded, with its reaction and how severe it is, the most severe first');
+    expect(planBody.system).toContain('give both and say that they do not agree: never decide which one is right');
+    expect(planBody.system).toContain('For those questions also: when leftOut is more than 0, or cut is true, say that there are more allergies in the chart than you were given; when the list is empty, say');
+    expect(planBody.system).toContain('Health ID writes the allergies in the chart under every answer from the record: do not write such a line yourself.');
+    expect(planBody.system).toContain('group similar entries instead of listing each one (never the allergies)');
+    expect(planBody.system).toContain('say that the allergy list in the chart is empty, and still give the patient\'s own words when there are any. For every question: never say or imply that the patient has no allergies');
+    expect(planBody.system).toContain('Never say or imply that a medicine, vaccine or treatment is safe for the patient or can be given');
+    expect(planBody.system).not.toContain('are not in the evidence');
     expect(planBody.system).toContain('give it as what that record said on that date, never as true today');
-    expect(planBody.system).toContain('A question whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.');
+    expect(planBody.system).toContain('A question about allergies, or whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.');
     expect(planBody.system).not.toContain('what an earlier result or diagnosis means');
     expect(planBody.system).not.toContain('names another person');
     expect(planBody.system).not.toContain('Do not interpret what a lab result');
@@ -161,13 +168,46 @@ describe('Direct Claude generation contract', () => {
     const planBody = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(planBody.system).toContain('Do not interpret what a lab result or a diagnosis means');
     expect(planBody.system).toContain('what an earlier result or diagnosis means uses intent=records, never conversation');
-    expect(planBody.system).not.toContain('A question whether a medicine');
+    expect(planBody.system).not.toContain('whether a medicine, vaccine');
+    expect(planBody.system).not.toContain('allergies saved in the chart');
     expect(planBody.system).not.toContain('one patient only');
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
     await new ClaudeAiService().answer('What?', [{ title: 'Synthetic result', content: 'Synthetic' }], [], AbortSignal.timeout(1000), undefined, 'patient');
     const system = JSON.parse(fetchMock.mock.calls[1][1].body).system;
     expect(system).toContain('Do not write a "talk to your doctor" line yourself');
     expect(system).toContain('correctionPending has no value');
+  });
+  it('tells the model when only the chart\'s allergies were found: it may say so without a reference, and never that there is nothing', async () => {
+    const allergy = evidence({ kind: 'allergy', id: 'a', version: '1:x', title: 'Allergies recorded in the chart', recordedAt: null, effectiveAt: null,
+      provenance: 'Recorded by health workers', quality: 'recorded', fields: { allergies: [{ substance: 'Penicillin' }], total: 1, leftOut: 0 } });
+    const note = { title: 'Synthetic note', content: 'Synthetic' };
+    const sent = async (sources: Parameters<ClaudeAiService['answer']>[1]) => {
+      fetchMock.mockReset().mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'explanation', text: 'Nothing matching was found.', references: [] }] })));
+      await expect(new ClaudeAiService().answer('Malaria?', sources, [], AbortSignal.timeout(1000), undefined, 'staff')).resolves.toBe('Nothing matching was found.');
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      return { system: body.system as string, user: JSON.parse(body.messages.at(-1).content) as { availability: string; authorizedRecords: Record<string, unknown>[] } };
+    };
+    const only = await sent([allergy]);
+    expect(only.user.availability).toMatch(/^ALLERGIES ONLY: /);
+    expect(only.user.authorizedRecords[0]).toMatchObject({ number: 1, kind: 'allergy', origin: 'Recorded by a health worker' });
+    expect(only.system).toContain('Only the allergies saved in the chart were found this time.');
+    // An empty list alone: there is nothing to answer from, and it says so.
+    const empty = await sent([evidence({ kind: 'allergy', id: 'a', version: '0:x', title: 'Allergy list in the chart (empty)', recordedAt: null, effectiveAt: null,
+      provenance: 'Nothing is in the list', quality: 'recorded', fields: { allergies: [], total: 0, leftOut: 0 } })]);
+    expect(empty.system).toContain('Only the allergy list was read this time, and it is empty. If the question is about allergies'); expect(empty.system).not.toContain('Only the allergies saved in the chart were found');
+    const both = await sent([allergy, note]);
+    expect(both.user.availability).toBe('Current authorized patient evidence retrieved.');
+    expect(both.system).not.toContain('Only the allergies saved in the chart were found');
+  });
+  it('gives the model an allergy\'s own "[2]" in round brackets: repeated as it is recorded, it would be taken for a reference', async () => {
+    const fields = { allergies: [{ substance: 'Penicillin [2]' }], total: 1, leftOut: 0 };
+    const allergy = evidence({ kind: 'allergy', id: 'a', version: '1:x', title: 'Allergies recorded in the chart', recordedAt: null, effectiveAt: null,
+      provenance: 'Recorded by health workers', quality: 'recorded', fields });
+    fetchMock.mockReset().mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Penicillin (2).', references: [1] }] })));
+    await expect(new ClaudeAiService().answer('Allergies?', [allergy, { title: 'Note [3]', content: 'See [3].' }], [], AbortSignal.timeout(1000), undefined, 'staff')).resolves.toBe('Penicillin (2). [1]');
+    const sent = JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).messages.at(-1).content).authorizedRecords as { content: string }[];
+    expect(sent[0]!.content).toContain('Penicillin (2)'); expect(sent[0]!.content).not.toContain('[2]');
+    expect(sent[1]!.content).toBe('See [3].'); expect(allergy.fields).toEqual(fields);
   });
   it('limits answers so the server\'s lines fit: 3800 characters for a patient, a little more for staff', async () => {
     const long = JSON.stringify({ blocks: [{ kind: 'record', text: 'x'.repeat(1900), references: [1] },

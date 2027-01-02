@@ -158,6 +158,32 @@ export const EMERGENCY_ALLERGIES_SQL = `select id, substance, reaction, severity
       order by array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
       limit 200`;
 
+/** The most recorded allergies the staff record chat reads; each row's `total` says how many the chart has. */
+export const CHAT_ALLERGY_ROWS = 200;
+
+/**
+ * The allergies the staff record chat reads ($1 the chart patient): the chart's own and, ID-8b, a linked record's, as
+ * the emergency read answers them, most serious first. Its caller checks each row's patient_id.
+ * recorded-allergies.integration.sql runs it word for word.
+ */
+export const CHAT_ALLERGIES_SQL = `select id, patient_id, substance, reaction, severity, facility_id, created_at,
+       row_version::text as row_version, (count(*) over ())::int as total
+       from ehr.recorded_allergies where patient_id = any(${chartRecordIds(1)}) and status = 'active'
+      order by array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
+      limit ${CHAT_ALLERGY_ROWS}`;
+
+export interface ChatAllergyRow extends QueryResultRow {
+  id: string; patient_id: string; substance: string; reaction: string | null; severity: string; facility_id: string;
+  created_at: Date; row_version: string; total: number;
+}
+
+/** What the staff record chat reads of the chart's allergies, inside the chat's own transaction. */
+export async function allergiesForChat(client: PoolClient, patientId: string):
+Promise<{ recorded: ChatAllergyRow[]; reported: PatientReportedAllergies }> {
+  const recorded = await client.query<ChatAllergyRow>(chartRecordSql(client, CHAT_ALLERGIES_SQL), [patientId]);
+  return { recorded: recorded.rows, reported: await patientReportedAllergies(client, patientId) };
+}
+
 export async function emergencyAllergies(
   client: PoolClient, patientId: string, facilityId: string,
 ): Promise<EmergencyAllergies> {

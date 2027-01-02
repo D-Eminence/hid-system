@@ -5,12 +5,14 @@ import type { HidRequest } from '../../common/request-context';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { LabApiService } from '../../integrations/lab-api.service';
 import { AuditService } from '../../audit/audit.service';
+import { allergiesForChat } from '../allergies/allergy-reader';
 import { chartRecordSql, linkedRecordIds, mergedReadDetails } from '../shared/patient-record-ids';
 import { STAFF_EVIDENCE_QUERY } from './patient-evidence.query';
 import { PatientAttachmentTextService, attachmentTextQuery } from './patient-attachment-text.service';
 import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, PERMISSIONS_LIMITED, evidence, evidenceKey,
   originLabel, type Evidence, type EvidenceBinding, type EvidenceSnapshot, type SourceKind } from './patient-evidence.types';
 import type { AttachmentAccess } from './chat-access';
+import { allergiesCut, allergySources } from './staff-chat-allergies';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
 
 // RLS retains facility/consent filtering; the source permission filter ($4) is
@@ -149,9 +151,23 @@ export class StaffEvidenceService {
         if (rows.length <= 200) { complete = true; break; }
         kind = rows[199].kind; id = rows[199].id;
       }
+      const recordCount = records.length;
+      // The allergies saved in the chart, counted apart, in this same read: when they can't be read there is no answer, never one
+      // without them.
+      let allergies = {};
+      if (scope.allows('allergy')) {
+        signal?.throwIfAborted();
+        const saved = await allergiesForChat(client, scope.patientId).catch(refusedMeanwhile);
+        assertChartRecords(saved.recorded, recordIds);
+        read.push(...saved.recorded.map(row => ({ patientId: row.patient_id })));
+        const sources = allergySources(scope.patientId, scope.context.facilityId!, saved);
+        records.push(...sources);
+        complete &&= !sources.some(allergiesCut);
+        allergies = { recordedAllergyCount: saved.recorded.length, patientReportedAllergies: saved.reported.text !== null };
+      }
       await this.audit.recordWithClient(client, { ...this.auditScope(scope), correlationId: request.correlationId,
         action: 'ehr.staff.chat.evidence.read', resourceType: 'patient-evidence', outcome: 'success',
-        details: { recordCount: records.length, complete, ...mergedReadDetails(read, scope.patientId) } });
+        details: { recordCount, complete, ...allergies, ...mergedReadDetails(read, scope.patientId) } });
       return { records, complete, linked: linked.length > 0 };
     });
     const unavailable: string[] = [];

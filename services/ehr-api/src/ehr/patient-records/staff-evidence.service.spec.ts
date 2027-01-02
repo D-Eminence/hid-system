@@ -4,28 +4,34 @@ import { STAFF_ATTACHMENT_TEXT_QUERY, STAFF_EVIDENCE_QUERY, StaffEvidenceService
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
-import { LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, binding, type SourceKind } from './patient-evidence.types';
+import { LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, MERGED_RECORD_LABEL, binding, type SourceKind } from './patient-evidence.types';
 import { DomainProblem } from '../../common/problem';
+import { CHAT_ALLERGIES_SQL, PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 const patientId='11111111-1111-4111-8111-111111111111',sourceId='22222222-2222-4222-8222-222222222222';
 function setup() {
   const row={kind:'note',id:sourceId,version:'1',title:'Synthetic note',recorded_at:new Date(),effective_at:null,
     provenance:'Signed note',quality:'released',fields:{text:'Synthetic A evidence'},patient_id:patientId};
   const query=jest.fn().mockResolvedValue({rows:[row]}),authorize=jest.fn().mockResolvedValue({patientId});
   const permissions=['ehr.note.read'];
+  // The allergies saved in the chart, which every read of a member with ehr.note.read asks for too: none, unless a test says so.
+  const allergies={recorded:[] as Record<string,unknown>[],own:{allergies:null,updated_at:null,old_health_id:null,readable:true} as Record<string,unknown>};
+  const send=(sql:string,values?:unknown[])=>sql===CHAT_ALLERGIES_SQL?Promise.resolve({rows:allergies.recorded}):sql===PATIENT_OWN_ALLERGIES_SQL?Promise.resolve({rows:[allergies.own]}):query(sql,values);
   const scope={patientId,context:{actor:{accountId:'staff-a'},membershipId:'member-a',facilityId:'facility-a'},permissions,
-    authorize,transaction:async(_auth:unknown,_c:string,work:(client:unknown)=>Promise<unknown>)=>work({query}),
+    authorize,transaction:async(_auth:unknown,_c:string,work:(client:unknown)=>Promise<unknown>)=>work({query:send}),
     allows:(kind:SourceKind)=>STAFF_SOURCE_PERMISSIONS[kind].every(p=>permissions.includes(p))} as unknown as StaffChatScope;
   const documents={prepare:jest.fn(),read:jest.fn().mockResolvedValue({records:[],pending:2,complete:false})};
   const lab={staffReleasedResults:jest.fn().mockResolvedValue({records:[],nextCursor:null})};
   const identity={staffPatientProfile:jest.fn().mockResolvedValue({patientId,version:1,firstName:'Synthetic'})};
   const service=new StaffEvidenceService(documents as never,lab as never,{recordWithClient:jest.fn()} as never,identity as never);
   const request={correlationId:'synthetic-staff-evidence'} as never;
-  return {service,scope,request,row,query,authorize,permissions,documents,lab,identity};
+  return {service,scope,request,row,query,authorize,permissions,documents,lab,identity,allergies};
 }
+/** What the snapshot holds beside the chart's allergies, which are always there. */
+const others=(snapshot:{records:{kind:SourceKind}[]})=>snapshot.records.filter(r=>r.kind!=='allergy') as Awaited<ReturnType<ReturnType<StaffEvidenceService['bind']>['snapshot']>>['records'];
 const evidenceCall=(query:jest.Mock)=>query.mock.calls.find(call=>call[0]===STAFF_EVIDENCE_QUERY)!;
 it('supplies the explicit patient and allowed kinds in SQL, without querying documents, profile or Lab when permission is missing',async()=>{
   const s=setup(),snapshot=await s.service.bind(s.scope).snapshot(s.request);
-  expect(evidenceCall(s.query)[1]).toEqual([patientId,'','',['note','import','import_version','health_profile']]);
+  expect(evidenceCall(s.query)[1]).toEqual([patientId,'','',['note','import','import_version','health_profile','allergy']]);
   expect(snapshot.records[0]).toMatchObject({id:sourceId,kind:'note'});expect(snapshot.coverage.complete).toBe(false);
   expect(s.documents.read).not.toHaveBeenCalled();expect(s.lab.staffReleasedResults).not.toHaveBeenCalled();expect(s.identity.staffPatientProfile).not.toHaveBeenCalled();
 });
@@ -64,7 +70,7 @@ it('reads each row\'s origin and answers a source with where it came from, in st
   s.query.mockResolvedValue({rows:[{...s.row,origin_hint:null},{...s.row,id:scannedId,origin_hint:'scanned_paper'},
     {...s.row,kind:'import',id:'22222222-2222-4222-8222-222222222298',origin_hint:'patient-provided'}]});
   const snapshot=await s.service.bind(s.scope).snapshot(s.request);
-  expect(snapshot.records.map(r=>r.origin)).toEqual(['health_worker','scanned_paper','patient']);
+  expect(others(snapshot).map(r=>r.origin)).toEqual(['health_worker','scanned_paper','patient']);
   expect(snapshot.records.every(r=>!('originHint' in r))).toBe(true);
   await expect(s.service.source(s.scope,s.request,'note',scannedId)).resolves.toMatchObject({id:scannedId,origin:'scanned_paper',
     originLabel:'From a scanned paper record'});
@@ -170,13 +176,13 @@ describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the o
     const audit={recordWithClient:jest.fn()};
     const service=new StaffEvidenceService(s.documents as never,s.lab as never,audit as never,s.identity as never);
     const snapshot=await service.bind(s.scope).snapshot(s.request);
-    expect(snapshot.records.map(r=>[r.id,r.fromMergedRecord??false])).toEqual([[sourceId,false],[linkedId,true]]);
+    expect(others(snapshot).map(r=>[r.id,r.fromMergedRecord??false])).toEqual([[sourceId,false],[linkedId,true]]);
     // The same row of the chart patient's own record would have the same content and hash.
     const own=snapshot.records[1]!,plain=(await new StaffEvidenceService(s.documents as never,s.lab as never,audit as never,
       s.identity as never).bind(setupScopeWith([{...fixed,id:linkedId}])).snapshot(s.request)).records[0]!;
     expect([own.content,own.hash]).toEqual([plain.content,plain.hash]);
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
-      action:'ehr.staff.chat.evidence.read',patientId,details:{recordCount:2,complete:true,viaMerge:true,sourcePatientIds:[linkedId]}}));
+      action:'ehr.staff.chat.evidence.read',patientId,details:{recordCount:2,complete:true,recordedAllergyCount:0,patientReportedAllergies:false,viaMerge:true,sourcePatientIds:[linkedId]}}));
   });
   it('sends the evidence query through the chart\'s record ids, binding the open patient once',async()=>{
     const s=linked([]);await s.service.bind(s.scope).snapshot(s.request);
@@ -237,4 +243,85 @@ describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the o
     const s=setup();s.query.mockImplementation(async(sql:string)=>({rows:sql.includes('as "sourcePatientIds"')?[]:rows}));
     return s.scope;
   }
+});
+
+describe('The staff chat reads the allergies saved in the chart',()=>{
+  const linkedId='66666666-6666-4666-8666-666666666666',at=new Date('2026-11-03T23:30:00Z');
+  const row=(n:number,substance:string,more:Record<string,unknown>={})=>({id:`55555555-5555-4555-8555-${String(n).padStart(12,'0')}`,patient_id:patientId,substance,
+    reaction:null,severity:'severe',facility_id:'facility-a',created_at:at,row_version:'1',total:1,...more});
+  const read=async(s:ReturnType<typeof setup>)=>{const snapshot=await s.service.bind(s.scope).snapshot(s.request);return {snapshot,allergies:snapshot.records.filter(r=>r.kind==='allergy')};};
+  it('as one list with where and when each was recorded, in the order of the read, also when it is empty',async()=>{
+    const s=setup();
+    const empty=await read(s);
+    expect(empty.allergies).toHaveLength(1);
+    expect(empty.allergies[0]).toMatchObject({id:patientId,title:'Allergy list in the chart (empty)',origin:'health_worker',recordedAt:null,fields:{allergies:[],total:0,leftOut:0}});
+    s.allergies.recorded=[row(1,'Penicillin',{reaction:'Throat closed',total:2}),row(2,'Latex',{severity:'mild',facility_id:'facility-b',created_at:new Date('2026-12-01T08:00:00Z'),total:2})];
+    const {allergies}=await read(s);
+    // The day is the one in Nigeria: 23:30 UTC is already the next day there.
+    expect(allergies[0]!.fields).toEqual({total:2,leftOut:0,allergies:[
+      {substance:'Penicillin',reaction:'Throat closed',severity:'severe',recordedOn:'2026-11-04',recordedAt:'this facility'},
+      {substance:'Latex',reaction:null,severity:'mild',recordedOn:'2026-12-01',recordedAt:'another facility'}]});
+    expect(allergies[0]!.recordedAt).toBe('2026-12-01T08:00:00.000Z');
+    // Neither who recorded one nor the other facility's id reaches the model; the page writes the kind's own words itself.
+    expect(JSON.stringify(allergies)).not.toMatch(/facility-b|createdBy|Allergy in the chart/);
+  });
+  it('and the patient\'s own words as a source of their own, with one id of its own for one patient',async()=>{
+    const s=setup();s.allergies.own={allergies:' Dust, no others ',updated_at:at,old_health_id:false,readable:true};
+    const first=(await read(s)).allergies[1]!,again=(await read(s)).allergies[1]!;
+    expect(first).toMatchObject({title:'Allergies in the patient\'s own words',origin:'patient',provenance:'Written by the patient in their Health ID',fields:{text:'Dust, no others'}});
+    expect(first.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);expect(first.id).not.toBe(patientId);expect(again).toEqual(first);
+    s.allergies.own={allergies:'Septrin',updated_at:null,old_health_id:true,readable:true};
+    expect((await read(s)).allergies[1]).toMatchObject({title:'Allergies from the patient\'s old Health ID',origin:'patient',provenance:'Kept by the patient\'s old Health ID',recordedAt:null,fields:{text:'Septrin'}});
+    // What an old Health ID wrote for "none" is no answer of today; what the patient saved here is theirs, and is given.
+    s.allergies.own={allergies:'None',updated_at:at,old_health_id:true,readable:true};expect((await read(s)).allergies).toHaveLength(1);
+    s.allergies.own={allergies:'None',updated_at:at,old_health_id:false,readable:true};expect((await read(s)).allergies[1]!.fields).toEqual({text:'None'});
+  });
+  it('marks one of a record merged into the open one, audits it, and refuses one of anybody else',async()=>{
+    const s=setup(),audit={recordWithClient:jest.fn()};
+    s.query.mockImplementation(async(sql:string)=>({rows:sql.includes('as "sourcePatientIds"')?[{sourcePatientIds:[linkedId]}]:[]}));
+    s.allergies.recorded=[row(1,'Penicillin',{patient_id:linkedId,total:1})];s.allergies.own={allergies:'Dust',updated_at:at,old_health_id:false,readable:true};
+    const service=new StaffEvidenceService(s.documents as never,s.lab as never,audit as never,s.identity as never);
+    const snapshot=await service.bind(s.scope).snapshot(s.request);
+    expect((snapshot.records.find(r=>r.kind==='allergy')!.fields.allergies as Record<string,unknown>[])[0]).toMatchObject({mergedRecord:MERGED_RECORD_LABEL});
+    expect(JSON.stringify(snapshot)).not.toContain(linkedId);
+    expect(audit.recordWithClient.mock.calls[0]![1].details).toEqual({recordCount:0,complete:true,recordedAllergyCount:1,patientReportedAllergies:true,viaMerge:true,sourcePatientIds:[linkedId]});
+    s.allergies.recorded=[row(1,'Penicillin',{patient_id:'99999999-9999-4999-8999-999999999999'})];
+    await expect(read(s)).rejects.toMatchObject({status:403,code:'CHAT_ACCESS_DENIED'});
+  });
+  it('says when it can\'t give them all: the first ones stay, and the answer is not complete',async()=>{
+    const s=setup(),every=[...new Set(Object.values(STAFF_SOURCE_PERMISSIONS).flat())];s.permissions.push(...every);
+    s.documents.read.mockResolvedValue({records:[],pending:0,complete:true});
+    s.allergies.recorded=[row(1,'Penicillin')];
+    expect((await read(s)).snapshot.coverage.complete).toBe(true);
+    s.allergies.recorded=Array.from({length:200},(_,n)=>row(n,`Substance ${n}`,{reaction:'r'.repeat(500),total:230}));
+    const {snapshot,allergies}=await read(s),fields=allergies[0]!.fields as {allergies:{substance:string}[];total:number;leftOut:number};
+    expect(fields.total).toBe(230);expect(fields.allergies.length).toBeGreaterThan(20);expect(fields.allergies.length+fields.leftOut).toBe(230);
+    expect(fields.allergies[0]!.substance).toBe('Substance 0');expect(allergies[0]!.content.length).toBeLessThan(16_000);expect(snapshot.coverage.complete).toBe(false);
+    s.allergies.recorded=[];s.allergies.own={allergies:'w'.repeat(5000),updated_at:at,old_health_id:true,readable:true};
+    const words=await read(s);
+    expect(words.allergies[1]!.fields).toEqual({text:'w'.repeat(4000),cut:true});expect(words.snapshot.coverage.complete).toBe(false);
+  });
+  it('notices a change below where the list is cut, so an answer given before is no longer current',async()=>{
+    const s=setup();s.allergies.recorded=Array.from({length:200},(_,n)=>row(n,`Substance ${n}`,{reaction:'r'.repeat(500),total:200}));
+    const evidence=s.service.bind(s.scope),before=(await read(s)).allergies.map(binding);
+    await expect(evidence.assertCurrent(s.request,before)).resolves.toBeUndefined();
+    s.allergies.recorded=[...s.allergies.recorded.slice(0,199),row(199,'Substance 199',{reaction:'r'.repeat(500),total:200,row_version:'2'})];
+    await expect(evidence.assertCurrent(s.request,before)).rejects.toMatchObject({code:'CHAT_SOURCES_CHANGED'});
+  });
+  it('never answers without them: an ended access is the chat\'s own refusal, and a failed read fails the answer',async()=>{
+    const s=setup();s.allergies.own={allergies:null,updated_at:null,old_health_id:null,readable:false};
+    await expect(read(s)).rejects.toMatchObject({status:403,code:'CHAT_ACCESS_DENIED'});
+    const failed=setup(),failure=Object.assign(new Error('statement timeout'),{code:'57014'});
+    Object.defineProperty(failed.allergies,'recorded',{get:()=>{throw failure;}});
+    await expect(read(failed)).rejects.toBe(failure);
+  });
+  it('opens both in the source viewer, with the chat\'s own check',async()=>{
+    const s=setup();s.allergies.recorded=[row(1,'Penicillin')];s.allergies.own={allergies:'Dust',updated_at:at,old_health_id:false,readable:true};
+    const [list,words]=(await read(s)).allergies;
+    await expect(s.service.source(s.scope,s.request,'allergy',list!.id)).resolves.toMatchObject({title:'Allergies recorded in the chart',originLabel:'Recorded by a health worker',version:list!.version});
+    await expect(s.service.source(s.scope,s.request,'allergy',words!.id)).resolves.toMatchObject({fields:{text:'Dust'},originLabel:'Added by the patient'});
+    await expect(s.service.source(s.scope,s.request,'allergy',sourceId)).rejects.toMatchObject({code:'CHAT_SOURCE_UNAVAILABLE'});
+    s.authorize.mockRejectedValue(new DomainProblem(403,'CHAT_ACCESS_DENIED','Ended'));
+    await expect(s.service.source(s.scope,s.request,'allergy',list!.id)).rejects.toMatchObject({code:'CHAT_ACCESS_DENIED'});
+  });
 });
