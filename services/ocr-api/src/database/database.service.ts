@@ -1,5 +1,6 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { failureOf } from '../common/broken-requests';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
 
@@ -103,6 +104,7 @@ export class DatabaseService implements OnApplicationShutdown {
     options: TransactionOptions,
   ): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       const isolationLevel = options.isolationLevel ?? 'READ COMMITTED';
@@ -127,10 +129,11 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
     } finally {
-      client.release();
+      // Released with an error, the client is closed and the pool opens another one in its place.
+      client.release(unusable);
     }
   }
 
@@ -139,6 +142,7 @@ export class DatabaseService implements OnApplicationShutdown {
     operation: (client: PoolClient) => Promise<Result>,
   ): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       await client.query(
@@ -151,10 +155,11 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
     } finally {
-      client.release();
+      // Released with an error, the client is closed and the pool opens another one in its place.
+      client.release(unusable);
     }
   }
 
@@ -174,13 +179,22 @@ export class DatabaseService implements OnApplicationShutdown {
       query_timeout: 20_000,
       ...config,
     });
-    pool.on('error', (error) => {
-      // Never log driver messages: they may contain SQL, identifiers, hosts, or PHI.
-      const code = typeof (error as Error & { code?: unknown }).code === 'string'
-        ? (error as Error & { code: string }).code
-        : 'unknown';
-      process.stderr.write(`PostgreSQL pool failure (${config.application_name ?? 'hid'}, code=${code})\n`);
+    // The pool listens to a client only while it is idle, so each client has its own listener for as long as it is
+    // open. One lost connection can raise more than one error; it is logged once.
+    pool.on('connect', (client) => {
+      let logged = false;
+      client.on('error', (error) => {
+        if (logged) return;
+        logged = true;
+        // Never log driver messages: they may contain SQL, identifiers, hosts, or PHI.
+        const code = typeof (error as Error & { code?: unknown }).code === 'string'
+          ? (error as Error & { code: string }).code
+          : 'unknown';
+        process.stderr.write(`PostgreSQL pool failure (${config.application_name ?? 'hid'}, code=${code})\n`);
+      });
     });
+    // The pool raises an idle client's error again, after the client's own listener has it.
+    pool.on('error', () => undefined);
     return pool;
   }
 }

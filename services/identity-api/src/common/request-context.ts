@@ -33,6 +33,16 @@ export interface FacilityAssignment {
    * product's site as well as on its kinds' sites.
    */
   organizationProducts?: readonly OrganizationProduct[];
+  /**
+   * CHW-1: the role codes of the membership's active facility grants
+   * (auth.account_roles), sorted, present only when they hold a role that
+   * `roles` does not. `roles` comes from the membership's two role columns,
+   * and SX-4's add (or support's) writes a grant without moving them, so a
+   * cashier given community_health_worker answers roles ['cashier'] and
+   * grantedRoles ['cashier', 'community_health_worker']. outreach-api reads
+   * it to apply the community health worker's consent safeguards.
+   */
+  grantedRoles?: readonly string[];
 }
 
 /** An organisation's effective kind as identity.organization_staff_kinds answers it ('other' already applied). */
@@ -68,7 +78,8 @@ export interface ActorContext {
    * A verified staff login with no facility membership yet, signed in on
    * outreach. (Q88-2): no facility, no permission. The security guard lets it
    * reach only the routes marked @AccountOnlyAllowed ("Start an outreach
-   * group" and the session routes it needs) and answers every other route
+   * group", accepting an outreach invitation and the session routes they
+   * need) and answers every other route
    * 403 NO_ACTIVE_FACILITY_MEMBERSHIP.
    */
   accountOnly?: true;
@@ -88,6 +99,15 @@ export interface HidRequest extends Request {
   actor?: ActorContext;
   facilityId?: string;
   authTransport?: 'bearer' | 'cookie';
+  /**
+   * Identity's own access tokens only (AUTH_MODE=local): the staff product
+   * site the session was issued on (the token's `product` claim, Q88-1), and
+   * the token's id (`jti`, auth.sessions.access_jti). Set by the guard; SX-6's
+   * password change renews the session under the same product and binds the
+   * change to this very token.
+   */
+  sessionProduct?: StaffProduct;
+  accessTokenId?: string;
   purposeOfUse?: PurposeOfUse;
   /**
    * The browser read (GET, HEAD or OPTIONS) an authenticated workload reported

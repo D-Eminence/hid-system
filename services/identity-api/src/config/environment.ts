@@ -1,10 +1,11 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { ssoConfigurationIssues } from '../auth/sso/sso-config';
+import { StartRefused } from '../common/start-refusal';
 
 /**
- * A bounded count limit (an outreach volunteer's, or patient sign-ups per
- * network): a whole number from 1 to max; anything else (unset, empty, 0,
+ * A bounded count limit (an outreach volunteer's, or patient sign-ups or NIN
+ * starts per network): a whole number from 1 to max; anything else (unset, empty, 0,
  * negative, fractional, too large, not a number) is the default.
  */
 function outreachLimit(max: number, fallback: number) {
@@ -60,6 +61,7 @@ function validProxyCidr(value: string): boolean {
 }
 
 function databaseUrlOverridesTls(connectionString: string): boolean {
+  if (!URL.canParse(connectionString)) return false; // the setting's own check says so
   const url = new URL(connectionString);
   return ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation']
     .some((parameter) => url.searchParams.has(parameter));
@@ -130,11 +132,24 @@ const environmentSchema = z.object({
   // many people sign up at once behind one shared public address, so the
   // per-network count cannot be the tight one). A sign-up and each code it
   // asks for count once each. The per-email, per-enrollment and code-failure
-  // limits still apply unchanged, and the NIN start keeps its own network
-  // budget of OTP_RATE_MAX_REQUESTS. An unset, empty or invalid value (not a
-  // whole number from 1 to 5000) falls back to the default, never to 0 or to
-  // no limit.
+  // limits still apply unchanged, and the NIN path has its own network budget
+  // (NIN_START_NETWORK_MAX). An unset, empty or invalid value (not a whole
+  // number from 1 to 5000) falls back to the default, never to 0 or to no limit.
   PATIENT_SIGNUP_NETWORK_MAX: outreachLimit(5000, 1000),
+  // Sign-up with a NIN: starts one public address may make per
+  // OTP_RATE_WINDOW_SECONDS (owner, 28 Dec 2026: its own higher limit). Much
+  // lower than PATIENT_SIGNUP_NETWORK_MAX, because a start with a NIN not
+  // checked before is a paid QoreID check. The codes these sign-ups ask for
+  // count apart, at three times this number, so they never use up starts.
+  // Turnstile and the per-contact, per-enrollment and code-failure limits are
+  // unchanged. An unset, empty or invalid value (not a whole number from 1 to
+  // 500) falls back to the default, never to 0 or to no limit.
+  NIN_START_NETWORK_MAX: outreachLimit(500, 60),
+  // The same starts per 24 hours (owner, 28 Dec 2026: 1,000 a day), so that a
+  // run of full windows is not 96 times the number above. A start refused by
+  // the short window does not count here. An unset, empty or invalid value
+  // (not a whole number from 1 to 50000) falls back to the default.
+  NIN_START_NETWORK_DAILY_MAX: outreachLimit(50_000, 1000),
   // One budget of wrong recovery codes per account, across its challenges and
   // purposes: the OTP_VERIFY_FAILURE_MAX-th wrong code within the window
   // suspends recovery for that account for one window, even for a correct
@@ -292,6 +307,35 @@ const environmentSchema = z.object({
   ADMIN_OUTREACH_STATUS_URL: optionalUrl,
   ADMIN_EVENT_DISPATCHER_STATUS_URL: optionalUrl,
   ADMIN_OPERATIONS_TIMEOUT_MS: z.coerce.number().int().min(250).max(5000).default(1500),
+  // The admin System health page (monitoring plan, owner 3 Dec 2026). Every
+  // value is optional and never refuses a boot: a missing or unusable one
+  // makes only its card say it cannot be read. The alarm name prefixes read
+  // (comma-separated; production keeps the legacy hid-staging- names), the
+  // backup vault, the rescan status parameter, the release receipts' bucket
+  // (default hid-staging-releases-<account>-<region>, as the deploy controller
+  // names it) and prefix, and the AWS Budgets budget (default: the largest
+  // monthly cost budget).
+  OPS_HEALTH_ALARM_PREFIXES: z.preprocess(emptyToUndefined, z.string().default('hid-staging-,hid-production-')),
+  OPS_HEALTH_BACKUP_VAULT: z.preprocess(emptyToUndefined, z.string().trim().default('hid-staging-backup')),
+  OPS_HEALTH_RESCAN_PARAMETER: z.preprocess(emptyToUndefined, z.string().trim().default('/hid/production/ops/daily-image-rescan')),
+  OPS_HEALTH_RELEASE_BUCKET: optionalString,
+  OPS_HEALTH_RELEASE_PREFIX: z.preprocess(emptyToUndefined, z.string().trim().default('production/releases/')),
+  OPS_HEALTH_BUDGET_NAME: optionalString,
+  // The admin's security scan findings (GET /admin/operations/security-findings):
+  // the private report bucket the daily image rescan writes (default
+  // hid-production-rescan-reports-<account>-<region>, as Terraform names it)
+  // and the one object identity-api may read in it. Optional: unset or
+  // unusable, the findings list says it cannot be read.
+  OPS_HEALTH_RESCAN_REPORT_BUCKET: optionalString,
+  OPS_HEALTH_RESCAN_REPORT_KEY: z.preprocess(emptyToUndefined, z.string().trim().default('reports/latest.json')),
+  // Public-site visits (Cloudflare Web Analytics for healthidentitydirectory.com
+  // only): the account and site tags (not secret, from Terraform) and an API
+  // token with Account Analytics Read only (Secrets Manager
+  // /hid/production/cloudflare-analytics-read). Any one missing: the visits
+  // card says not configured.
+  CLOUDFLARE_ACCOUNT_TAG: optionalString,
+  CLOUDFLARE_WEB_ANALYTICS_SITE_TAG: optionalString,
+  CLOUDFLARE_ANALYTICS_TOKEN: optionalString,
   // A staff member's chosen facility, kept per sign-in (0129): 'off' (the
   // default) is today's behaviour, and reads and stores nothing, so an image
   // can ship before 0129. 'keep' stores the choice made with POST
@@ -310,6 +354,48 @@ const environmentSchema = z.object({
   // time, only once 0140 is applied: with it on, Identity refuses to start
   // while the table or one of its grants is missing (OpenPatientStartupCheck).
   STAFF_OPEN_PATIENT_ENABLED: booleanString,
+  // SX-6 (0173): change your own password while signed in (POST
+  // /identity/me/password). Off (the default): the route answers 404 and SX-5's
+  // canChange.password stays false. Only with AUTH_MODE=local (Identity's own
+  // sessions); with AUTH_MODE=oidc the route answers 404 whatever this says.
+  // Turn it on only once 0173 is applied: with it on, Identity refuses to
+  // start while 0173's function or its EXECUTE is missing
+  // (StaffProfileChangeStartupCheck). The AWS synth setting
+  // (HID_STAFF_PASSWORD_CHANGE_ENABLED) is a separate infra change, as SX-8's was.
+  STAFF_PASSWORD_CHANGE_ENABLED: booleanString,
+  // SX-6 (0173): edit your own name (POST /identity/me/staff-profile). Off
+  // (the default): the route answers 404, SX-5's canChange.name stays false
+  // and its answer carries no profileVersion. Also only with AUTH_MODE=local:
+  // with AUTH_MODE=oidc a session has no Identity session id for 0173 to
+  // check, so the route answers 404 whatever this says. The same start-up
+  // check as the password change; the AWS synth setting
+  // (HID_STAFF_NAME_CHANGE_ENABLED) is the same separate infra change.
+  STAFF_NAME_CHANGE_ENABLED: booleanString,
+  // ID-8a (0174): merge requests and the review list (no merge until ID-8b,
+  // 0175). Off (the default): every /identity/patient-merges route answers
+  // 404. Turn it on only once 0174 is applied: with it on, Identity refuses to
+  // start while one of 0174's five functions or the runtime's EXECUTE on it
+  // is missing (PatientMergeStartupCheck). 'true' or 'false' only; any other
+  // value refuses to boot.
+  PATIENT_MERGE_REQUESTS_ENABLED: booleanString,
+  // ID-8b (0175): approve and undo carry out the merge (a link) and unlink it.
+  // Off (the default): both routes answer 503 MERGE_UNAVAILABLE with a denied
+  // audit row, as in ID-8a. Turn it on last, only once 0175, the service
+  // reads and both suites are green on the integrated build: with it on,
+  // Identity refuses to start while identity.approve_patient_merge,
+  // identity.undo_patient_merge or the runtime's EXECUTE on either is missing
+  // (PatientMergeStartupCheck). It does nothing while
+  // PATIENT_MERGE_REQUESTS_ENABLED is false (every merge route answers 404).
+  // 'true' or 'false' only; any other value refuses to boot.
+  PATIENT_MERGE_APPROVE_ENABLED: booleanString,
+  // CHW-1 (0176, owner decision Q130 A): the community health worker role.
+  // Off (the default): Identity leaves community_health_worker out of the
+  // Staff page's inviteOptions.roles and refuses an invitation or an SX-4
+  // add naming it (400 STAFF_INVITATION_ROLE_NOT_ALLOWED), so the role stays
+  // hidden even after 0176 applies. Exactly 'true' or 'false'. Set it in AWS
+  // with HID_COMMUNITY_HEALTH_WORKER_ENABLED at synth time, only once 0176 is
+  // applied and the website's screens for the role ship.
+  COMMUNITY_HEALTH_WORKER_ENABLED: booleanString,
 }).superRefine((environment, context) => {
   if (environment.AUTH_MODE === 'local') {
     if (!environment.AUTH_SIGNING_SECRET || environment.AUTH_SIGNING_SECRET.length < 32) {
@@ -350,10 +436,10 @@ const environmentSchema = z.object({
     for (const key of ['QOREID_CLIENT_ID', 'QOREID_CLIENT_SECRET'] as const) {
       if (!environment[key]) context.addIssue({ code: 'custom', path: [key], message: `${key} is required when QoreID verification is enabled` });
     }
-    const qoreIdUrl = new URL(environment.QOREID_BASE_URL);
-    if (qoreIdUrl.origin !== 'https://api.qoreid.com'
+    const qoreIdUrl = URL.canParse(environment.QOREID_BASE_URL) ? new URL(environment.QOREID_BASE_URL) : null;
+    if (qoreIdUrl && (qoreIdUrl.origin !== 'https://api.qoreid.com'
       || qoreIdUrl.username || qoreIdUrl.password
-      || qoreIdUrl.pathname !== '/' || qoreIdUrl.search || qoreIdUrl.hash) {
+      || qoreIdUrl.pathname !== '/' || qoreIdUrl.search || qoreIdUrl.hash)) {
       context.addIssue({ code: 'custom', path: ['QOREID_BASE_URL'], message: 'Enabled QoreID verification must use the approved QoreID API origin' });
     }
   }
@@ -394,7 +480,7 @@ const environmentSchema = z.object({
       if (environment[key]) context.addIssue({ code: 'custom', path: [key], message: 'Local service tokens are forbidden in production' });
     }
     for (const url of ['WORKLOAD_ISSUER_URL', 'WORKLOAD_JWKS_URL', 'OIDC_ISSUER_URL', 'OIDC_JWKS_URL'] as const) {
-      if (environment[url] && new URL(environment[url]).protocol !== 'https:') context.addIssue({ code: 'custom', path: [url], message: `${url} must use HTTPS in production` });
+      if (environment[url] && URL.canParse(environment[url]) && new URL(environment[url]).protocol !== 'https:') context.addIssue({ code: 'custom', path: [url], message: `${url} must use HTTPS in production` });
     }
     const origins = environment.CORS_ORIGINS.split(',').map((origin) => origin.trim());
     for (const origin of origins) {
@@ -413,14 +499,14 @@ const environmentSchema = z.object({
     if (!environment.HID_DEPLOYMENT_ENV) context.addIssue({ code: 'custom', path: ['HID_DEPLOYMENT_ENV'], message: 'A production or staging deployment profile is required' });
     if (environment.TURNSTILE_MODE !== 'required') context.addIssue({ code: 'custom', path: ['TURNSTILE_MODE'], message: 'Turnstile is required for public production authentication' });
     if (!environment.TURNSTILE_SECRET_KEY) context.addIssue({ code: 'custom', path: ['TURNSTILE_SECRET_KEY'], message: 'The server-only Turnstile secret is required in production' });
-    if (new URL(environment.TURNSTILE_SITEVERIFY_URL).origin !== 'https://challenges.cloudflare.com') context.addIssue({ code: 'custom', path: ['TURNSTILE_SITEVERIFY_URL'], message: 'Production Turnstile validation must use Cloudflare Siteverify' });
+    if (URL.canParse(environment.TURNSTILE_SITEVERIFY_URL) && new URL(environment.TURNSTILE_SITEVERIFY_URL).origin !== 'https://challenges.cloudflare.com') context.addIssue({ code: 'custom', path: ['TURNSTILE_SITEVERIFY_URL'], message: 'Production Turnstile validation must use Cloudflare Siteverify' });
     if (!environment.TRUST_PROXY_CIDRS) context.addIssue({ code: 'custom', path: ['TRUST_PROXY_CIDRS'], message: 'Approved reverse-proxy CIDRs are required in production' });
     else if (environment.TRUST_PROXY_CIDRS.split(',').map((value) => value.trim()).some((value) => !validProxyCidr(value))) context.addIssue({ code: 'custom', path: ['TRUST_PROXY_CIDRS'], message: 'TRUST_PROXY_CIDRS must contain only explicit IP addresses or CIDR ranges' });
     if (!environment.OTP_HMAC_KEY_B64) context.addIssue({ code: 'custom', path: ['OTP_HMAC_KEY_B64'], message: 'The server-only OTP HMAC key is required in production' });
     if (!environment.CONTACT_LOOKUP_HMAC_KEY_B64) context.addIssue({ code: 'custom', path: ['CONTACT_LOOKUP_HMAC_KEY_B64'], message: 'The server-only contact lookup key is required in production' });
     if (environment.NOTIFICATION_SERVICE_IDENTITY_MODE !== 'jwt') context.addIssue({ code: 'custom', path: ['NOTIFICATION_SERVICE_IDENTITY_MODE'], message: 'Production Identity-to-Notification calls require JWT workload identity' });
     if (environment.NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN) context.addIssue({ code: 'custom', path: ['NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN'], message: 'Local Notification service tokens are forbidden in production' });
-    if (new URL(environment.NOTIFICATION_API_URL).protocol !== 'https:') context.addIssue({ code: 'custom', path: ['NOTIFICATION_API_URL'], message: 'Production Notification API URL must use HTTPS' });
+    if (URL.canParse(environment.NOTIFICATION_API_URL) && new URL(environment.NOTIFICATION_API_URL).protocol !== 'https:') context.addIssue({ code: 'custom', path: ['NOTIFICATION_API_URL'], message: 'Production Notification API URL must use HTTPS' });
   }
 });
 
@@ -442,7 +528,7 @@ export function getEnvironment(): Environment {
   const result = environmentSchema.safeParse(process.env);
   if (!result.success) {
     const details = result.error.issues.map((issue) => `${issue.path.join('.') || 'environment'}: ${issue.message}`).join('; ');
-    throw new Error(`Invalid Identity service configuration: ${details}`);
+    throw new StartRefused(`Invalid Identity service configuration: ${details}`);
   }
   cachedEnvironment = result.data;
   return result.data;

@@ -1,6 +1,8 @@
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import type { DataAccessContext } from '../../common/request-context';
 import { OrderStatus } from '../shared/clinical.dto';
 import type { OrderRouteSummary } from '../order-routes/order-route.mapping';
+import { LIST_READ_LIMIT_MS } from '../order-routes/order-route-reader';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { LabRequestsService, type LabRequestRow } from './lab-requests.service';
 
@@ -177,7 +179,8 @@ describe('PrescriptionsService with routes to other facilities (P4c)', () => {
     // allergy and no stored reason.
     const query = jest.fn(async (sql: string) =>
       ({ rows: /from ehr\.prescriptions/.test(sql) ? [prescription(OrderStatus.Active)]
-        : /ehr\.context_allows\(/.test(sql) ? [{ allowed: true }] : [] }));
+        : /ehr\.context_allows\(/.test(sql) ? [{ allowed: true }]
+          : sql === PATIENT_OWN_ALLERGIES_SQL ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : [] }));
     const repository = { run: jest.fn(async (_c: unknown, _p: unknown, _a: unknown, _e: unknown,
       operation: (client: unknown) => Promise<{ value: unknown }>) => (await operation({ query })).value) };
     const reader = { summary: jest.fn(async () => found),
@@ -209,6 +212,7 @@ describe('PrescriptionsService with routes to other facilities (P4c)', () => {
     const page = await service.list(context, patientId, encounterId, { limit: 10 } as never);
     expect(page).toMatchObject({ crossFacilityOrders: false, wrongPatientReports: true, lateCorrection: true,
       items: [{ id: requestId, orderRoute: { effectiveState: 'declined' } }] });
-    expect(reader.summaries).toHaveBeenCalledWith(expect.anything(), context, 'prescription', patientId, [requestId]);
+    expect(reader.summaries).toHaveBeenCalledWith(expect.anything(), context, 'prescription', patientId, [requestId],
+      LIST_READ_LIMIT_MS);
   });
 });

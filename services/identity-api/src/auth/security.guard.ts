@@ -13,6 +13,7 @@ import { getEnvironment } from '../config/environment';
 import {
   ACCOUNT_ONLY_ALLOWED,
   DELEGATED_BROWSER_REQUEST,
+  ENDED_OUTREACH_MEMBERSHIP_WAITS,
   FACILITY_OPTIONAL,
   PUBLIC_ROUTE,
   PATIENT_ALLOWED,
@@ -22,11 +23,27 @@ import {
 } from '../common/decorators';
 import { DomainProblem } from '../common/problem';
 import type { HidRequest } from '../common/request-context';
-import { NoActiveFacilityMembershipProblem } from './product-gate';
+import { isStaffProduct, NoActiveFacilityMembershipProblem } from './product-gate';
 import { TokenService } from './token.service';
 import { WorkloadAuthService } from './workload-auth.service';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Whether an account's only standing at a facility is a volunteer's membership
+ * that was ended. The role exists at outreach groups only (0115).
+ */
+export const ENDED_OUTREACH_MEMBERSHIP_SQL = `select
+         exists (select 1 from identity.staff_facility_memberships membership
+                  where membership.account_id = $1::uuid
+                    and membership.facility_id = $2::uuid
+                    and membership.membership_role = 'outreach_volunteer'
+                    and not membership.active
+                    and membership.migration_hold_reason is null)
+         and not exists (select 1 from identity.staff_facility_memberships membership
+                          where membership.account_id = $1::uuid
+                            and membership.facility_id = $2::uuid
+                            and membership.active) as ended`;
 
 /** A refusal that means "no valid sign-in": 401, nothing else. */
 function unauthenticated(error: unknown): boolean {
@@ -59,6 +76,12 @@ export class SecurityGuard implements CanActivate {
       const { verified, transport } = signedIn;
       request.actor = verified.actor;
       request.authTransport = transport;
+      // Identity's own token (AUTH_MODE=local): its product and id, for SX-6's renewal.
+      if (this.environment.AUTH_MODE === 'local') {
+        const claims = verified.claims as { product?: unknown; jti?: unknown };
+        if (isStaffProduct(claims.product)) request.sessionProduct = claims.product;
+        if (typeof claims.jti === 'string') request.accessTokenId = claims.jti;
+      }
       await this.enforceRuntimeControls(request);
       if (verified.actor.kind === 'patient' && !this.metadata<boolean>(PATIENT_ALLOWED, context)) {
         throw new DomainProblem(403, 'PATIENT_SCOPE_DENIED', 'This operation requires workforce authorization');
@@ -68,10 +91,11 @@ export class SecurityGuard implements CanActivate {
       if (verified.actor.kind !== 'patient' && this.metadata<boolean>(PATIENT_ONLY, context)) {
         throw new DomainProblem(403, 'PATIENT_SESSION_REQUIRED', 'An active patient session is required');
       }
-      // Q88-2: an account-only session reaches "Start an outreach group" and
-      // the session routes it needs, nothing else.
+      // Q88-2: an account-only session reaches "Start an outreach group",
+      // accepting an outreach invitation (0179) and the session routes they
+      // need, nothing else.
       if (verified.actor.accountOnly && this.metadata<boolean>(ACCOUNT_ONLY_ALLOWED, context) !== true) {
-        throw new NoActiveFacilityMembershipProblem();
+        throw await this.endedOutreachMembership(request, context) ?? new NoActiveFacilityMembershipProblem();
       }
       if (transport === 'cookie' && !SAFE_METHODS.has(request.method)
         && !(await this.delegatedSafeBrowserRequest(request, context))) {
@@ -86,7 +110,8 @@ export class SecurityGuard implements CanActivate {
         }
         const assignment = verified.actor.facilities.find((candidate) => candidate.id === facilityId);
         if (!assignment) {
-          throw new DomainProblem(403, 'FACILITY_ACCESS_DENIED', 'The actor is not active at this facility');
+          throw await this.endedOutreachMembership(request, context)
+            ?? new DomainProblem(403, 'FACILITY_ACCESS_DENIED', 'The actor is not active at this facility');
         }
         request.facilityId = facilityId;
         request.actor = {
@@ -180,6 +205,23 @@ export class SecurityGuard implements CanActivate {
       if (signedOutAllowed && unauthenticated(error)) return undefined;
       throw error;
     }
+  }
+
+  /**
+   * On EndedOutreachMembershipWaits routes only: the 401 for a volunteer whose
+   * membership of the requested group was ended (0179), whether they work
+   * nowhere else, help another group or work at a hospital. Undefined for
+   * anybody else (never a member, a hold, another role, still active there),
+   * whose 403 stays.
+   */
+  private async endedOutreachMembership(request: HidRequest, context: ExecutionContext): Promise<DomainProblem | undefined> {
+    const facilityId = request.header('x-facility-id');
+    if (this.metadata<boolean>(ENDED_OUTREACH_MEMBERSHIP_WAITS, context) !== true
+      || !request.actor?.accountId || !facilityId || !this.uuid(facilityId)) return undefined;
+    const result = await this.database.query<{ ended: boolean }>(ENDED_OUTREACH_MEMBERSHIP_SQL,
+      [request.actor.accountId, facilityId]);
+    if (result.rows[0]?.ended !== true) return undefined;
+    return new DomainProblem(401, 'OUTREACH_MEMBERSHIP_ENDED', 'You are no longer part of this outreach group');
   }
 
   private async enforceRuntimeControls(request: HidRequest): Promise<void> {

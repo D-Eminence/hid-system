@@ -341,6 +341,17 @@ describe('ED-1 the emergency department board (0163, 0164)', () => {
       expect(database.withTransaction).toHaveBeenCalledTimes(1);
     });
 
+    it('asks for a cancelled arrival or change to be made again, and for a read not to be', async () => {
+      const arrived = fakeDatabase([{ outcome: 'arrived', replayed: false, ...cardRow() }]);
+      await new EdBoardService(arrived.database).arrive(context, { patientId, arrivalMode: 'walk_in' }, key);
+      const triaged = fakeDatabase([{ outcome: 'updated', replayed: false, ...cardRow() }]);
+      await new EdBoardService(triaged.database).triage(context, attendanceId, { expectedRowVersion: 2, triageLevel: 1 }, key);
+      const shown = fakeDatabase([cardRow({ has_more: false, waiting_count: 1, being_seen_count: 0, disposition_count: 0 })]);
+      await new EdBoardService(shown.database).board(context, false);
+      expect([arrived, triaged, shown].map((fake) => jest.mocked(fake.database.withTransaction).mock.calls[0]?.[2]))
+        .toEqual([{ repeatWhenCancelled: true }, { repeatWhenCancelled: true }, {}]);
+    });
+
     it('answers the board with counts and hides the complaint from the front desk', async () => {
       const rows = [
         cardRow({ has_more: false, waiting_count: 4, being_seen_count: 2, disposition_count: 1, complaint_hidden: true,

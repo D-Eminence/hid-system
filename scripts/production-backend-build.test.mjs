@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {selectComponents,componentConfig,components,assertScan,runtimePolicyPath,assertPublicationContext,assertAssessmentBinding,assertGatewayVex,gatewayVexPath,
   gatewayBoundFiles,gatewayBoundFileHashes,loadGatewayVex,componentsForPath,changedPaths,selectChanged,maxChangedPaths,
-  outsideTestInputs,releasedBase,releaseBranch,workflowPath,gatewayInputsChanged,isGatewayInput} from './production-backend-build.mjs';
+  outsideTestInputs,releasedBase,releaseBranch,selectionOutputs,workflowPath,gatewayInputsChanged,isGatewayInput} from './production-backend-build.mjs';
 
 test('publication accepts only the approved Novu backend branch and exact repository context',()=>{
   const env={GITHUB_REPOSITORY:'D-Eminence/hid-system',GITHUB_REPOSITORY_ID:'1317340803',
@@ -132,10 +132,13 @@ test('files that service tests read from outside the service select the reading 
     ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api','ehr-api']],
+    ['services/ehr-api/test/database/own-password-and-name.integration.sql',['identity-api','ehr-api']],
+    ['services/ehr-api/test/database/registration-second-approval.integration.sql',['identity-api','ehr-api']],
     ['services/ehr-api/test/database/outreach-sensitive-follow-ups.integration.sql',['ehr-api','outreach-api']],
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
     ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['identity-api','outreach-api']],
+    ['services/identity-api/src/identity/dto/support-health-id-matches.dto.ts',['identity-api','support-api']],
     ['gateway/nginx.conf.template',['outreach-api','gateway']],
     ['gateway/proxy-headers.conf',['gateway']],
     ['infra/aws/runtime/workload-issuer/issuer.mjs',['identity-api']],
@@ -233,38 +236,46 @@ const gatewayPurl=n=>`pkg:apk/alpine/${n}@3.5.9-r2?arch=aarch64&distro=alpine-3.
 // As grype 0.120.0 reported them in run 46631453936: NVD CPE matches with fix state unknown.
 const gatewayMatch=(id,n='libssl3',status='not_affected')=>({vulnerability:{id,severity:'High',namespace:'nvd:cpe',fix:{versions:[],state:'unknown'}},
   artifact:{name:n,version:'3.5.9-r2',type:'apk',purl:gatewayPurl(n)},appliedIgnoreRules:[{namespace:'vex','vex-status':status}]});
-// What grype reports for a committed statement: the statement's own status as the applied VEX rule.
-const gatewayMatches=vex=>vex.statements.flatMap(s=>['libssl3','libcrypto3'].map(n=>gatewayMatch(s.vulnerability.name,n,s.status)));
-const gatewayFixed=['CVE-2026-107493','CVE-2026-124709'];
+// What each committed statement covers, by CVE.
+const gatewayStatements={'CVE-2026-120664':[['libcrypto3','libssl3'],'3.5.10-r0','openssl'],
+  'CVE-2026-157324':[['busybox','busybox-binsh','ssl_client'],'1.37.0-r35','busybox']};
+const committedPurl=(n,version,origin)=>`pkg:apk/alpine/${n}@${version}?arch=aarch64&distro=alpine-3.24.2${n===origin?'':`&upstream=${origin}`}`;
+// What grype reports for the committed statements (run 52766698895): NVD CPE matches, suppressed with the statement's own status.
+const committedMatches=vex=>vex.statements.flatMap(s=>{const [names,version,origin]=gatewayStatements[s.vulnerability.name];
+  return names.map(n=>{const m=gatewayMatch(s.vulnerability.name,n,s.status);m.artifact={...m.artifact,version,purl:committedPurl(n,version,origin)};return m;});});
+const committedNow=Date.parse('2026-12-30T12:00:00Z');
 test('gateway VEX edits rebuild only the gateway',()=>assert.deepEqual(selectComponents([gatewayVexPath]),['gateway']));
-test('committed gateway VEX covers only the reviewed Alpine OpenSSL findings and expires by 2026-12-12',()=>{
+test('committed gateway VEX covers only the two reviewed findings on the installed Alpine packages and expires by 2027-01-26',()=>{
   const vex=JSON.parse(readFileSync(new URL('../'+gatewayVexPath,import.meta.url)));
-  assert.ok(Date.parse(vex.hid_expires_at)<=Date.parse('2026-12-12T00:00:00Z'));
-  assert.deepEqual(vex.statements.map(s=>s.vulnerability.name).sort(),
-    ['CVE-2026-107493','CVE-2026-107494','CVE-2026-121482','CVE-2026-124709','CVE-2026-84786']);
+  assert.ok(Date.parse(vex.hid_expires_at)<=Date.parse('2027-01-26T00:00:00Z'));
+  assert.deepEqual(vex.statements.map(s=>s.vulnerability.name).sort(),Object.keys(gatewayStatements));
+  const dockerfile=readFileSync(join(repoRoot,'gateway/Dockerfile'),'utf8');
   for(const s of vex.statements){
-    if(gatewayFixed.includes(s.vulnerability.name)){
-      // Fixed in the pinned 3.5.9-r2 (aports 451182c954b0 secfixes); grype's Alpine 3.24 data lagged it.
-      assert.equal(s.status,'fixed');assert.equal('justification' in s,false);
-      assert.match(s.status_notes,/451182c954b0df3bb2cfa3072612dddd3563dbe1/);
-    } else {
-      assert.equal(s.status,'not_affected');assert.equal(s.justification,'vulnerable_code_not_in_execute_path');
-    }
-    assert.deepEqual(s.products.map(p=>p['@id']).sort(),[gatewayPurl('libcrypto3'),gatewayPurl('libssl3')]);
+    const [names,version,origin]=gatewayStatements[s.vulnerability.name];
+    assert.equal(s.status,'not_affected');assert.equal(s.justification,'vulnerable_code_not_in_execute_path');
+    assert.deepEqual(s.products.map(p=>p['@id']).sort(),names.map(n=>committedPurl(n,version,origin)).sort());
+    // Each statement names the exact version the image installs, so a new package version needs a new review.
+    for(const n of names) assert.ok(dockerfile.includes(`'${n}=${version}'`),n);
   }
-  const reviewed=gatewayMatches(vex);
+  // Both rest on this: no TLS or QUIC, no TLS upstream, no dynamic module, no busybox-extras (the only package with httpd).
+  const code=p=>readFileSync(join(repoRoot,p),'utf8').replace(/^\s*#.*$/gm,'');
+  const nginx=code('gateway/nginx.conf.template')+code('gateway/proxy-headers.conf');
+  assert.deepEqual(nginx.match(/\blisten\s[^;]*;/g),['listen 3000;']);
+  assert.doesNotMatch(nginx,/https:\/\/|\b(load_module|ssl_\w+|proxy_ssl_\w+|quic)\b/);
+  const upstreams=[...code('gateway/Dockerfile').matchAll(/\b\w+_UPSTREAM=(\S+)/g)].map(m=>m[1]);
+  assert.equal(upstreams.length,7);
+  for(const u of upstreams) assert.match(u,/^http:\/\//);
+  assert.doesNotMatch(dockerfile,/busybox-extras/);
+  const reviewed=committedMatches(vex);
   assert.deepEqual(vex.hid_bound_files,gatewayBoundFileHashes());
-  assertGatewayVex(reviewed,vex,Date.parse('2026-12-01T12:00:00Z'));
-  assert.throws(()=>assertGatewayVex(reviewed,vex,Date.parse('2026-12-12T00:00:00Z')),/unexpired gateway OpenVEX/);
-  // The fixed statements suppress only as 'fixed', and only on the 3.5.9-r2 purls.
-  for(const id of gatewayFixed){
-    assertGatewayVex([gatewayMatch(id,'libssl3','fixed'),gatewayMatch(id,'libcrypto3','fixed')],vex,Date.parse('2026-12-01T12:00:00Z'));
-    assert.throws(()=>assertGatewayVex([gatewayMatch(id)],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
-    const r1=gatewayMatch(id,'libssl3','fixed');r1.artifact.purl=r1.artifact.purl.replace('3.5.9-r2','3.5.9-r1');
-    assert.throws(()=>assertGatewayVex([r1],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
+  assert.equal(reviewed.length,5);
+  assertGatewayVex(reviewed,vex,committedNow);
+  assert.throws(()=>assertGatewayVex(reviewed,vex,Date.parse('2027-01-26T00:00:00Z')),/unexpired gateway OpenVEX/);
+  // Neither statement covers another version, another package or another finding.
+  for(const m of reviewed) for(const alter of [x=>x.artifact.purl=x.artifact.purl.replace(x.artifact.version,`${x.artifact.version}0`),
+    x=>x.artifact.purl=x.artifact.purl.replace(/alpine\/[\w-]+@/,'alpine/other@'),x=>x.vulnerability.id='CVE-2026-99999',x=>x.vulnerability.severity='Critical']){
+    const changed=structuredClone(m);alter(changed);assert.throws(()=>assertGatewayVex([changed],vex,committedNow),/Unassessed/);
   }
-  // The not_affected statements never suppress as 'fixed'.
-  assert.throws(()=>assertGatewayVex([gatewayMatch('CVE-2026-84786','libssl3','fixed')],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
 });
 test('gateway VEX suppresses only exact, High, VEX-applied Alpine package matches',()=>{
   const now=Date.now(),vex={'@context':'https://openvex.dev/ns/v0.2.0',timestamp:new Date(now-86400000).toISOString(),
@@ -332,12 +343,12 @@ const gatewayFixture=()=>{
   return root;
 };
 test('the gateway VEX is bound to the gateway Dockerfile, nginx template and proxy headers it was reviewed against',()=>{
-  const now=Date.parse('2026-12-01T12:00:00Z');
+  const now=committedNow;
   for(const changed of gatewayBoundFiles){
     const root=gatewayFixture();
     try{
       const vex=JSON.parse(readFileSync(join(root,gatewayVexPath)));
-      const reviewed=vex.statements.map(s=>gatewayMatch(s.vulnerability.name,'libssl3',s.status));
+      const reviewed=committedMatches(vex);
       assertGatewayVex(reviewed,vex,now,root);
       writeFileSync(join(root,changed),readFileSync(join(root,changed),'utf8')+'\n# changed\n');
       assert.throws(()=>assertGatewayVex(reviewed,vex,now,root),/Gateway changed since its OpenVEX was reviewed/,changed);
@@ -380,12 +391,12 @@ test('the release candidate step admits the gateway scan only with the committed
   const {validatePublication}=await import('./production-deployment.mjs');
   const vexFile=join(repoRoot,gatewayVexPath);
   const vex=JSON.parse(readFileSync(vexFile));
-  const ignored=gatewayMatches(vex);
+  const ignored=committedMatches(vex);
   const dir=mkdtempSync(join(tmpdir(),'hid-candidate-gw-'));
   const write=(receipt,scan)=>{writeFileSync(join(dir,'publication.json'),JSON.stringify(receipt));writeFileSync(join(dir,'grype.json'),JSON.stringify(scan));};
   const scan={descriptor:{version:'test'},distro:{name:'alpine',version:'3.24.2'},matches:[],ignoredMatches:ignored};
   const sha=createHash('sha256').update(readFileSync(vexFile)).digest('hex');
-  const realNow=Date.now; Date.now=()=>Date.parse('2026-12-01T12:00:00Z');
+  const realNow=Date.now; Date.now=()=>committedNow;
   try {
     write({component:'gateway',assessment_sha256:null,vex_sha256:sha},scan);
     assert.equal(validatePublication(dir,repoRoot).component,'gateway');
@@ -837,6 +848,26 @@ test('the select job reads the push base from the Actions API, not from the prev
   assert.ok(/permissions:\n\s+contents: read\n\s+actions: read\n/.test(select));
   assert.ok(select.includes('BASE_SHA: ${{ github.event.pull_request.base.sha }}\n'));
   assert.ok(!select.includes('github.event.before'));
+});
+test('the select job hands its push base to the candidate, and nothing otherwise',()=>{
+  const matrix=JSON.stringify({component:['ehr-api','database-migration']});
+  assert.equal(selectionOutputs(matrix,sha(1),pushEnv),`matrix=${matrix}\nhas_changes=true\nreleased_base=${sha(1)}\n`);
+  for(const [name,base,env] of [['no released base',null,pushEnv],['pull request base',sha(1),{...pushEnv,GITHUB_EVENT_NAME:'pull_request'}],
+    ['dispatch',sha(1),{...pushEnv,GITHUB_EVENT_NAME:'workflow_dispatch'}],['malformed',`${sha(1)}\nmatrix=x`,pushEnv],['zero',sha(0),pushEnv]])
+    assert.ok(selectionOutputs(matrix,base,env).endsWith('\nreleased_base=\n'),name);
+  assert.equal(selectionOutputs(JSON.stringify({component:[]}),sha(1),pushEnv).split('\n')[1],'has_changes=false');
+});
+test('the candidate gets the push\'s before as its base and the released base beside it',()=>{
+  const text=readFileSync(join(repoRoot,'.github/workflows/production-backend-images.yml'),'utf8');
+  const select=text.slice(text.indexOf('\n  select:\n'),text.indexOf('\n  build:\n'));
+  assert.ok(select.includes('released_base: ${{ steps.matrix.outputs.released_base }}\n'));
+  const candidate=text.slice(text.indexOf('\n  candidate:\n'),text.indexOf('\n  deploy:\n'));
+  assert.ok(/needs: \[select, /.test(candidate));
+  assert.ok(candidate.includes('RELEASED_BASE_SHA: ${{ needs.select.outputs.released_base }}\n'));
+  assert.ok(candidate.includes('EVENT_BASE_SHA: ${{ github.event.before }}\n'));
+  // The released base never replaces the push's base: this push's change is always declared.
+  assert.ok(candidate.includes('export BASE_SHA="${EVENT_BASE_SHA:-$(git rev-parse HEAD^)}"\n'));
+  assert.ok(!/BASE_SHA="\$\{RELEASED_BASE_SHA/.test(candidate));
 });
 // ORD-7's catalogue phase (scripts/production_deployment.py) runs only when a dispatch chooses it: a push deploys with
 // CATALOG_LOAD 'none', and the dispatch input defaults to it.

@@ -1,5 +1,6 @@
 import { LexRuntimeV2Client, RecognizeTextCommand } from '@aws-sdk/client-lex-runtime-v2';
-import { captureServerError, initErrorReporting } from '@hid/server-telemetry';
+import { initErrorReporting } from '@hid/server-telemetry';
+import { supportFailureReporter } from './failure-reporting.mjs';
 import { healthIdCheck } from './health-id-check.mjs';
 import { supportServer } from './server.mjs';
 
@@ -26,17 +27,19 @@ const checkHealthIds = healthIdCheck({
   production: process.env.NODE_ENV === 'production',
 });
 const server = supportServer(async (text, sessionId) => {
+  // Any Lex or network failure is a provider failure, thrown as a plain error (failure-reporting.mjs).
   const result = await lex.send(new RecognizeTextCommand({
     botId: LEX_BOT_ID,
     botAliasId: LEX_BOT_ALIAS_ID,
     localeId: LEX_LOCALE_ID,
     sessionId,
     text,
-  }), { abortSignal: AbortSignal.timeout(5000) });
+  }), { abortSignal: AbortSignal.timeout(5000) }).catch(() => { throw new Error('Support provider failed'); });
   return (result.messages ?? [])
     .filter((message) => message.contentType === 'PlainText' && message.content)
     .map((message) => message.content);
-}, { supportContact, checkHealthIds, onError: (error) => captureServerError(error, '/api/v1/support/chat') });
+  // A failed message: one coded hid.server_problem line; only a code defect also goes to crash reporting.
+}, { supportContact, checkHealthIds, onError: supportFailureReporter() });
 
 server.listen(Number(PORT), '0.0.0.0');
 process.on('SIGTERM', () => { server.close(() => lex.destroy()); server.closeIdleConnections(); });

@@ -42,4 +42,10 @@ describe('Lab route permission inventory',()=>{
   for(const route of routes())if(route.permissions.some(permission=>['lab.execution.read','lab.accession.read'].includes(permission)))
    expect(reachable).not.toContainEqual(route);
  });
+ it('withdraws a result on one POST route, for the lab only, with a permission no other role holds',()=>{
+  expect(routes().filter(route=>route.permissions.includes('lab.result.entered-in-error'))).toEqual([{name:'withdraw',
+   path:'lab/results/:resultId/withdraw',method:RequestMethod.POST,permissions:['lab.result.entered-in-error'],
+   audit:'lab.result.withdraw.request',internal:undefined,isPublic:undefined}]);
+  expect(DOCTOR).not.toContain('lab.result.entered-in-error');
+ });
 });

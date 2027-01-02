@@ -1195,7 +1195,8 @@ try {
   evidence.rowHalf = { lab: { noOwnLabWork: false, ownLabWork: true }, pharmacyBodyAsLabRuntime: '42501' };
   expectStatus(await labCall(ownScientist, 'GET', `/work-items/${labItem.id}`), 200, 'read the lab work item');
   const accession = expectStatus(await labCall(ownScientist, 'POST', `/work-items/${labItem.id}/accession`,
-    { requirements: [{ specimenType: 'blood' }], reason: 'Synthetic own-work accession' }, { key: freshKey('accession') }),
+    { requirements: [{ specimenType: 'blood' }, { specimenType: 'blood' }], reason: 'Synthetic own-work accession' },
+    { key: freshKey('accession') }),
   201, 'accession without a grant');
   let specimen = accession.specimens[0];
   specimen = expectStatus(await labCall(ownScientist, 'POST', `/accessions/${accession.id}/specimens/${specimen.id}/collect`,
@@ -1207,18 +1208,33 @@ try {
   { key: freshKey('execution') }), 201, 'start the test');
   expectStatus(await labCall(ownScientist, 'GET', `/executions/${execution.id}`), 200, 'read the execution');
   expectStatus(await labCall(ownScientist, 'GET', `/specimens/${specimen.id}/executions`), 200, 'the specimen\'s executions');
+  // The second tube is taken and turns out to be unusable.
+  let spoilt = accession.specimens[1];
+  spoilt = expectStatus(await labCall(ownScientist, 'POST', `/accessions/${accession.id}/specimens/${spoilt.id}/collect`,
+    { expectedVersion: spoilt.version, collectedAt: now() }, { key: freshKey('collect-spoilt') }), 201, 'collect the second tube');
+  const rejection = { path: `/accessions/${accession.id}/specimens/${spoilt.id}/reject`,
+    body: { expectedVersion: spoilt.version, reason: 'Synthetic: haemolysed' }, key: freshKey('reject') };
+  spoilt = expectStatus(await labCall(ownScientist, 'POST', rejection.path, rejection.body, { key: rejection.key }), 201,
+    'reject the second tube');
+  assert.deepEqual([spoilt.status, spoilt.rejectionReason, typeof spoilt.rejectedAt], ['rejected', 'Synthetic: haemolysed', 'string'],
+    `the rejected tube: ${JSON.stringify(spoilt)}`);
+  assert.equal(expectStatus(await labCall(ownScientist, 'POST', rejection.path, rejection.body, { key: rejection.key }), 201,
+    'the same rejection sent again').version, spoilt.version);
+  assert.deepEqual(await one(`select s.status, s.rejected_by::text as by, count(e.*) filter (where e.event_type = 'specimen_rejected')::int as events
+    from lab.specimens s left join lab.specimen_events e on e.specimen_id = s.id where s.id = $1 group by s.id`, [spoilt.id]),
+  { status: 'rejected', by: ownScientist.accountId, events: 1 }, 'the stored rejection');
   const labRows = await all(`select action, patient_id::text, details->>'basis' as basis from audit.events
     where actor_account_id = $1 and action like 'lab.%' and action <> 'api.lab.request' order by sequence_id`,
   [ownScientist.accountId]);
   const labActions = labRows.filter(row => row.patient_id).map(row => row.action);
   for (const action of ['lab.work-item.list', 'lab.work-item.read', 'lab.accession.create', 'lab.execution.start',
-    'lab.execution.read', 'lab.execution.list']) {
+    'lab.execution.read', 'lab.execution.list', 'lab.specimen.reject']) {
     assert(labActions.includes(action), `no ${action} row naming the patient: ${JSON.stringify(labRows)}`);
   }
   assert(labRows.filter(row => row.patient_id).every(row => row.patient_id === patient.id && row.basis === 'own-work'),
     `the lab scientist's rows: ${JSON.stringify(labRows)}`);
   evidence.labScientist = { grants: 0, listed: true, chain: ['read', 'accession', 'collect', 'receive', 'start',
-    'read the execution', 'list the specimen\'s executions'], rowsBasis: 'own-work', executionReadsAudited: true };
+    'read the execution', 'list the specimen\'s executions', 'reject the second tube'], rowsBasis: 'own-work', executionReadsAudited: true };
   step('the lab scientist without a grant works the hospital\'s own lab request; every row, the execution reads included, '
     + 'names the patient with basis own-work');
 

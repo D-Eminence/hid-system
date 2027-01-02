@@ -579,3 +579,224 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## 0172: the super admin's dashboard counts (role bootstrap)
+
+0172 (monitoring plan of 3 December 2026) adds `platform.dashboard.read` and three counts-only functions,
+`identity.admin_activity_counts(integer)`, `identity.admin_message_failures(integer)` and
+`identity.admin_activity_summary(integer)`, which only `hid_identity_runtime` (and `hid_schema_test_runtime`) may
+execute.
+
+- **`runtime-grants.sql` is staging's file (`520db65f…`, 158,230 bytes) followed by 0172's block** (`ef797dfd…`).
+  Any role bootstrap after 0172 uses this release's `runtime-grants.sql`. The bootstrap revokes every runtime grant in
+  schema `identity` before it applies a file, so staging's file, the production image's file or any older one run
+  after 0172 takes `hid_identity_runtime`'s EXECUTE on the three functions away again, and the super admin's dashboard
+  and System health routes then fail with 42501. The runtime-roles suite's 0172 block makes a bootstrap (and
+  `--verify-only`) run from this release's image, or a later one, fail instead of reporting "verified". A bootstrap
+  run from an older image reads that image's own suite, which has no 0172 block, so it still reports "verified" while
+  the grants are gone: after any such run, run this release's `bootstrap-database-roles.mjs --verify-only` (or
+  re-bootstrap with it). The grants file has already committed by then: re-run the bootstrap with this release's
+  `runtime-grants.sql` to restore them.
+- **Finish 0172 before any role bootstrap with this file.** Its block names the three functions, so it fails while
+  0172 is pending (`function identity.admin_activity_counts(integer) does not exist`) and the bootstrap rolls back,
+  leaving the grants as they were. If a bootstrap cannot wait, use staging's file (`520db65f…`, the first 158,230 bytes
+  of this `runtime-grants.sql`); then, once 0172 is applied, run the bootstrap again with this file.
+
+## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
+
+**After these files are applied, never run the role bootstrap of an older release.** Use this release's
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and only
+until 0179 is applied: from then on it is an older release's file too ("0179" to "0182", below).
+
+- An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
+  `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
+  `identity.patient_record_ids` from the EHR, Lab, Pharmacy and Identity runtimes.
+- **`identity.patient_record_ids` matters with every setting off.** The services of this release ask it for each chart
+  they read, so reading any patient's chart, results or medicines then fails with 42501.
+- The older release's own check still says "verified", because its suite does not know these functions. This release's
+  `bootstrap-database-roles.mjs --verify-only` fails and names the first one missing.
+- To put them back, run the bootstrap again with this release's `runtime-grants.sql`.
+- **Finish 0173 to 0175 before any role bootstrap with this file.** Its blocks name their functions, so it fails while
+  one of the files is pending, and the grants stay as they were.
+
+## Before 0178: how many campaign places step C will add
+
+0178 lets an outreach group's volunteers join its campaigns by themselves. Its step C changes live
+data once: volunteers who accepted before it join their groups' campaigns that are not closed and have not ended.
+
+- **The count comes from the release's own dry run,** which prints it and rolls back: `0178: step C added N campaign
+  places, for ...`. The apply prints it again. Its rows stay findable: `audit.events` with correlation
+  `0178-outreach-volunteers-join-campaigns`.
+- **To know it earlier,** run this, which reads only, as a login that is a superuser or has BYPASSRLS. The outreach
+  tables force row-level security, so for any other login, the tables' owner too, it stops with an error instead of
+  answering a wrong 0:
+
+```sql
+set default_transaction_read_only = on;
+set row_security = off;
+select count(*) as places_step_c_would_add, count(distinct membership.id) as volunteers,
+       count(distinct campaign.id) as campaigns, count(distinct campaign.facility_id) as groups
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+  join identity.staff_facility_memberships membership on membership.facility_id = campaign.facility_id
+  join identity.staff staff on staff.id = membership.staff_id and staff.account_id = membership.account_id
+  join auth.accounts account on account.id = membership.account_id
+ where organisation.status = 'active'
+   and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+   and membership.active and membership.migration_hold_reason is null
+   and staff.active and account.status = 'active'
+   and exists (select 1 from auth.account_roles assignment
+                where assignment.membership_id = membership.id and assignment.scope_type = 'facility'
+                  and assignment.role_code = 'outreach_volunteer' and assignment.revoked_at is null)
+   and not exists (select 1 from outreach.campaign_members existing
+                    where existing.campaign_id = campaign.id and existing.membership_id = membership.id);
+```
+
+- **How many open campaigns each group has** says how much more its volunteers will see. With about 5 nobody notices;
+  with about 20, ask the organiser to close the old ones first. Under the same two `set` lines:
+
+```sql
+select campaign.facility_id, count(*) as open_campaigns
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+ where organisation.status = 'active' and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+ group by campaign.facility_id order by open_campaigns desc;
+```
+
+- **Somebody taken out of a campaign directly in the database** before 0178 is in it again after step C, which knows
+  only who is missing. To keep somebody out, end their access to the group (0179).
+- **Busy.** 0178 needs a moment with no invitation being accepted, no campaign being changed, nobody being registered in
+  one and no campaign member or event being written. After 5 seconds it stops with its busy refusal (55P03), nothing
+  applied; run the release again. While it applies, registrations in a campaign wait for it.
+- **Renumbering** changes the file's sha256 but not the md5 of `identity.attach_outreach_volunteer`
+  (`2ec1c1aea85c86c3d56e29e90248ebde`), which a later migration that replaces that function should check: the function's
+  body names no migration number.
+- **`runtime-grants.sql` does not change:** 0178's functions are the owner's alone. No service changes, and today's
+  images work before and after it.
+- **Undo** (a migration, only if the owner signs it): 0178's header. The places already added stay.
+
+## 0179: an organiser ends a volunteer's access
+
+0179 needs 0178. It adds one command and replaces one of 0178's functions, `identity.attach_outreach_volunteer`, the one
+for accepting an invitation. It checks the md5 of that one and of the trigger's, which it relies on
+(`outreach.join_volunteers_to_new_campaign`, `629ef96aca6eec3d03d340d017ae92ac` in 0178), and stops if either differs. It
+reads and writes no row and takes no table lock.
+
+- **Order: 0179, then the role bootstrap with this release's `runtime-grants.sql`, then identity-api.** The grants file
+  names 0179's command, so a bootstrap with it fails while 0179 is pending, and the grants stay as they were.
+  identity-api first would answer 503 `OUTREACH_TEAM_UNAVAILABLE` on the new route only.
+- Today's services work on the new schema. The website's "remove" button needs identity-api first.
+- The new identity-api answers 401 `OUTREACH_MEMBERSHIP_ENDED`, no longer 403, to the Outreach requests of somebody whose
+  access to that group was ended, so that what waits on their phone is kept (INTERFACE_CONTRACT.md §40). Somebody who
+  still has a place of work but none that opens `outreach.` (a doctor, a nurse, somebody whose only other group is
+  suspended) gets 401 `AUTHENTICATION_REQUIRED`, as before. Today's Outreach pages and outreach-api already handle both:
+  they act on the status, not on the code. A save under way in the moment of the removal can be answered 403 or 404, and
+  the phone marks that one entry as refused.
+- **identity-api rolled back after somebody was removed:** the person stays out, but the older image answers their phone 403
+  again, so what waits there is marked refused, and somebody with no other place of work cannot accept a new invitation
+  signed in until the newer image is back.
+- **Undo** (a migration, only if the owner signs it): 0179's header. People already removed stay removed. The grants file
+  and identity-api go back too, to those of the release before 0179: this release's `runtime-grants.sql` names the
+  command the undo drops, so a role bootstrap with it fails, and this release's identity-api answers 503
+  `OUTREACH_TEAM_UNAVAILABLE` on the remove route without it.
+
+## 0180: correcting the age of an outreach registration
+
+0180 needs 0179. It adds one table, `outreach.registration_age_corrections`, and replaces one function,
+`outreach.validate_registration_case_write`, whose md5 it checks first (`284b1cf8a649f7f782ba60c5c086c55d`, 0116's). It
+changes no row and writes no audit row.
+
+- **Order: 0180, then the role bootstrap with this release's `runtime-grants.sql`, then outreach-api.** The grants file
+  names 0180's table, so a bootstrap with it fails while 0180 is pending, and the grants stay as they were. outreach-api
+  first would answer 500 on the new route only.
+- Today's services and website work on the new schema. The website's button needs outreach-api first.
+- **Lock:** `outreach.registration_cases` in SHARE ROW EXCLUSIVE, tried for 5 seconds without queueing. While the file
+  runs, reading goes on and saving a registration waits.
+- **It corrects no age by itself.** Ages that were saved wrong stay until somebody who knows the right one enters it.
+- **Undo** (a migration, only if the owner signs it): 0180's header. The corrected ages and their record stay.
+
+## 0181: a Health ID for a person under 18 at an outreach
+
+0181 needs 0180. It adds one table, `identity.outreach_health_id_ages`, four functions and two triggers, and replaces
+three functions whose md5 it checks first: `outreach.validate_registration_age_correction`
+(`14a8b7297b19964d1561019314693096`, 0180's), `identity.outreach_registration_health_ids_for`
+(`e7df2fbf1f685847e7263c307f71dbd1`, 0121's) and `identity.outreach_health_id_counts`
+(`6286747f6d5ddefe8724d0620b446d4e`, 0120's). It changes no row and writes no audit row.
+
+- **Order: 0181, the role bootstrap with this release's `runtime-grants.sql`, outreach-api, identity-api, the website.**
+  The grants file names 0181's functions, so a bootstrap with it fails while 0181 is pending. **outreach-api goes before
+  identity-api** (or with it): the outreach-api of the release before takes an answer without a claim code for a broken
+  one, so for a person under 18 the Health ID would be made and the page would show an error. A second try then shows
+  the Health ID.
+- identity-api before 0181 answers 500 for a person under 18 and works as before for everybody else.
+- **After 0181, a role bootstrap with an older `runtime-grants.sql` takes the two new grants away.** Making a Health ID
+  for a person under 18 then answers an error until this release's file has been run again.
+- Today's services and website work on the new schema. Until the first Health ID for a person under 18, the one
+  difference they see: an age can be corrected to under 18 when a Health ID was made without an email.
+- **Lock:** `identity.outreach_registration_health_ids`, `outreach.registration_redactions` and
+  `outreach.registration_age_corrections` in SHARE ROW EXCLUSIVE, tried for 5 seconds without queueing. While the file
+  runs, reading goes on, and making a Health ID at an outreach, correcting an age and removing details wait.
+- **It makes no Health ID by itself.** Children already registered get one when somebody asks for it on their record.
+- **Undo:** put back identity-api alone (the one before refuses everyone under 18), with a new release in which only
+  identity-api is changed. **Keep this release's outreach-api** once a person under 18 has a Health ID: the one before
+  reads such a Health ID as made by email, and the page and the slip then tell the family to use an email nobody gave.
+  The rollback workflow puts every service back, so don't use it for this. Then, if the owner signs it, take away the one
+  grant 0181's header names. Keep the rest: the Health IDs already made need it.
+
+## 0182: registration
+
+**The order is 0182, then identity-api.** The new identity-api needs both functions that 0182 grants to
+`hid_identity_runtime`: `identity.registration_candidates(text, text, date)` and `identity.search_again_without_nin(uuid)`.
+0182 gives both rights itself: the automatic release runs no role bootstrap, and needs none.
+
+- **While the older identity-api runs** (after 0182 and before the new one is out, or after a rollback), "new patient" on
+  some registrations without a NIN answers 412 ("This registration has changed. Reload it and try again."), and goes on
+  answering that until the new identity-api runs. No patient is made. **Staff wait, link the registration to a patient
+  listed for it, or reject it. They don't register the person again.** Linking and rejecting work as before.
+- **Lock:** `identity.registration_case_candidates` in ACCESS EXCLUSIVE, tried for 5 seconds without queueing, then held for
+  a few milliseconds. When it stays busy, nothing is applied and the release is run again at a quieter time.
+- **Undo** (a migration, only if the owner signs it): 0182's header. identity-api goes back first, to the one before this
+  release: the new one doesn't work without the two functions.
+- **After 0182 is applied, never run the role bootstrap of an older release,** also not after a failed release has brought
+  the old images back. It takes EXECUTE on the two functions away and still says "verified", because its own suite does
+  not know them. Use this release's `runtime-grants.sql` (`d9d755e7…`) or a later one.
+- **To check or repair,** use this release's own: `bootstrap-database-roles.mjs --verify-only` fails and names the first
+  function whose grant is missing, and the bootstrap itself puts both back.
+- **Finish 0182 before any role bootstrap with this file.** Its block names the two functions, so it fails while 0182 is
+  pending (`function identity.registration_candidates(text, text, date) does not exist`), and the grants stay as they were.
+- 0182's block stands in the middle of the file, among the other registration grants. The sizes given above ("the first …
+  bytes of this `runtime-grants.sql`") are those of the files before 0182. For a stop at one of those older numbers, take
+  the file from the release named there.
+
+## 0183: Outreach keeps the key of every health-check save
+
+0183 needs 0181. `outreach.command_idempotency` accepts a third operation, `registration_screening_save`, and gets an
+index on the registration. No function, no grant and no row is changed, and no audit row is written.
+
+- **Order: 0183, then outreach-api.** The new outreach-api before 0183 refuses every save of the health checks (23514).
+  0183 went out without it: until the new outreach-api is released nothing writes the new operation.
+- **The Outreach page that shows a colleague's newer value after its own save was answered must be live before this
+  outreach-api, or go out with it.** An older page takes the answer to a repeated save for its own values.
+- Today's services work on the new schema.
+- **Lock:** `outreach.command_idempotency` in ACCESS EXCLUSIVE, tried for 5 seconds without queueing. While the file
+  runs, a registration waits.
+- **Growth:** one row for each save of the health checks, without a value. A redaction blanks its digest.
+- **A save whose answer is lost at the moment of the release** is known by its key only until the next save of the same
+  person's checks, as before.
+- **Undo:** put back the outreach-api of the release before. The wider list and the index may stay.
+
+## 0184: Outreach, small repairs in five functions
+
+0184 needs 0181. It changes the text of five functions, each checked by its md5 before and after; no table, index, policy,
+grant or row, and no audit row is written.
+
+- **What changes:** the yearly clean-up looks again for a Health ID before it removes a registration's details, and leaves
+  one that somebody is working on for its next run; a Health ID and a removal by support at the same moment come one
+  after the other; an invitation to a group whose place is switched off answers as one to a paused group does, and is not
+  used up.
+- **Order: any.** Today's services work on the new schema, and the new outreach-api works on the one before it.
+- **Lock:** none on a table. The whole file takes some milliseconds.
+- **It stops with "is not as 0181 left it"** when one of the five functions was changed since: nothing is applied then.
+- **Undo** (a migration, only if the owner signs it): the five texts from before this file. Nothing depends on the new ones.

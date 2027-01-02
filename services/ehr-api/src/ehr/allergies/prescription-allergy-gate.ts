@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
+import { chartRecordIds, chartRecordSql, type MergedReadDetails } from '../shared/patient-record-ids';
 import type { AllergyMatch } from './allergy-match';
 import { checkMedicineAgainstAllergies, lockPatientAllergies, patientReportedTerm, warningToken } from './allergy-reader';
 import { type AllergyAcknowledgementDto, isValidAcknowledgementReason, WARNING_TOKEN } from './allergies.dto';
@@ -106,6 +107,18 @@ export async function requireAllergyReadAccess(
 }
 
 /**
+ * What the prescribing allergy check answers: the matches the reason covers
+ * (empty: nothing to record), and the audit details of what it read (ID-8b:
+ * `viaMerge` and the linked records whose allergies it read; none when every
+ * allergy read is the chart patient's own), which the caller adds to its
+ * command's audit row.
+ */
+export interface PrescriptionAllergyCheck {
+  matches: AllergyMatch[];
+  mergedRead: MergedReadDetails;
+}
+
+/**
  * The allergy check before a prescription is written as, or becomes, active,
  * and before it leaves the prescriber (sent to another facility or handed to
  * this facility's pharmacy) (0117). Answers the matches the reason covers
@@ -126,18 +139,20 @@ export async function checkPrescriptionAllergies(
   medicine: { display: string; code?: string | null },
   acknowledgement: AllergyAcknowledgementDto | undefined,
   prescriptionId?: string,
-): Promise<AllergyMatch[]> {
+): Promise<PrescriptionAllergyCheck> {
   // Serialized with recording an allergy for this patient, in the transaction that writes the prescription.
   await lockPatientAllergies(client, patientId);
   // After the lock, right before the reads it guards: the check takes no lock (the lock order is
   // unchanged), and under READ COMMITTED no lock wait lies between it and the reads.
   await requireAllergyReadAccess(client, context, patientId);
-  const matches = await checkMedicineAgainstAllergies(client, patientId, context.facilityId, medicine);
-  if (matches.length === 0) return [];
-  if (prescriptionId && await allCovered(client, context, patientId, prescriptionId, matches)) return [];
+  const { matches, mergedRead } = await checkMedicineAgainstAllergies(client, patientId, context.facilityId, medicine);
+  if (matches.length === 0) return { matches: [], mergedRead };
+  if (prescriptionId && await allCovered(client, context, patientId, prescriptionId, matches)) {
+    return { matches: [], mergedRead };
+  }
   const failures = acknowledgementFailures(acknowledgement, warningToken(matches, medicine));
   if (failures.length > 0) throw allergyAcknowledgementRequired(matches, medicine, failures);
-  return matches;
+  return { matches, mergedRead };
 }
 
 async function allCovered(
@@ -157,10 +172,15 @@ async function allCovered(
     : (match.allergyIds ?? (match.allergyId ? [match.allergyId] : [])).every((id) => acknowledged.has(id)));
 }
 
+/** The most terms, and the most recorded allergies, one stored reason can name (0117's checks). */
+const ACKNOWLEDGED_LIMIT = 50;
+
 /**
  * Stores the reason with the allergies it covers (append-only), in the
  * caller's transaction. Answers the audit details: flags and counts only,
- * never the substance or the reason text.
+ * never the substance or the reason text. One row names at most 50 terms and
+ * 50 recorded allergies; a warning with more (a long text of the patient's)
+ * is stored in several rows with the same reason, so all of it is covered.
  */
 export async function recordAllergyAcknowledgement(
   client: PoolClient,
@@ -180,16 +200,21 @@ export async function recordAllergyAcknowledgement(
     match.allergyIds ?? (match.allergyId ? [match.allergyId] : [])))];
   const patientReportedTerms = [...new Set(matches.flatMap((match) =>
     match.source === 'patient_reported' ? [patientReportedTerm(match)] : []))];
-  const patientReportedMatched = patientReportedTerms.length > 0;
-  await client.query(
-    `insert into ehr.prescription_allergy_acknowledgements (
-       prescription_id, patient_id, facility_id, created_by, created_by_membership_id,
-       reason, matched_recorded_allergy_ids, patient_reported_matched, stage, patient_reported_terms
-     ) values ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::text[])`,
-    [prescriptionId, patientId, context.facilityId, context.actor.accountId, context.membershipId,
-      reason, matchedRecordedAllergyIds, patientReportedMatched, stage, patientReportedTerms],
-  );
-  return { allergyOverride: true, matchedRecordedCount: matchedRecordedAllergyIds.length, patientReportedMatched };
+  for (let from = 0; from === 0 || from < Math.max(matchedRecordedAllergyIds.length, patientReportedTerms.length);
+    from += ACKNOWLEDGED_LIMIT) {
+    const ids = matchedRecordedAllergyIds.slice(from, from + ACKNOWLEDGED_LIMIT);
+    const terms = patientReportedTerms.slice(from, from + ACKNOWLEDGED_LIMIT);
+    await client.query(
+      `insert into ehr.prescription_allergy_acknowledgements (
+         prescription_id, patient_id, facility_id, created_by, created_by_membership_id,
+         reason, matched_recorded_allergy_ids, patient_reported_matched, stage, patient_reported_terms
+       ) values ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::text[])`,
+      [prescriptionId, patientId, context.facilityId, context.actor.accountId, context.membershipId,
+        reason, ids, terms.length > 0, stage, terms],
+    );
+  }
+  return { allergyOverride: true, matchedRecordedCount: matchedRecordedAllergyIds.length,
+    patientReportedMatched: patientReportedTerms.length > 0 };
 }
 
 /**
@@ -211,6 +236,19 @@ export interface PrescriptionAllergyAcknowledgement {
 }
 
 /**
+ * The acknowledgements of the listed prescriptions ($1 their ids, $2 the
+ * chart patient, $3 the facility): ID-8b, a prescription of a record linked
+ * to the chart by a merge keeps its own.
+ */
+export const ALLERGY_ACKNOWLEDGEMENTS_SQL = `select id, prescription_id as "prescriptionId", stage, reason,
+            created_by as "createdBy", created_by_membership_id as "createdByMembershipId", created_at as "createdAt",
+            matched_recorded_allergy_ids as "matchedRecordedAllergyIds",
+            patient_reported_matched as "patientReportedMatched", patient_reported_terms as "patientReportedTerms"
+       from ehr.prescription_allergy_acknowledgements
+      where prescription_id = any($1::uuid[]) and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+      order by created_at, id`;
+
+/**
  * The acknowledgements stored for these prescriptions, by prescription id,
  * in the caller's transaction (RLS: read access at their own facility).
  */
@@ -220,13 +258,7 @@ export async function readAllergyAcknowledgements(
   const byPrescription = new Map<string, PrescriptionAllergyAcknowledgement[]>();
   if (prescriptionIds.length === 0) return byPrescription;
   const result = await client.query<PrescriptionAllergyAcknowledgement & { prescriptionId: string }>(
-    `select id, prescription_id as "prescriptionId", stage, reason, created_by as "createdBy",
-            created_by_membership_id as "createdByMembershipId", created_at as "createdAt",
-            matched_recorded_allergy_ids as "matchedRecordedAllergyIds",
-            patient_reported_matched as "patientReportedMatched", patient_reported_terms as "patientReportedTerms"
-       from ehr.prescription_allergy_acknowledgements
-      where prescription_id = any($1::uuid[]) and patient_id = $2 and facility_id = $3
-      order by created_at, id`,
+    chartRecordSql(client, ALLERGY_ACKNOWLEDGEMENTS_SQL),
     [prescriptionIds, patientId, context.facilityId],
   );
   for (const { prescriptionId, ...row } of result.rows) {

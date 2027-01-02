@@ -315,6 +315,88 @@ describe('patient search routes over HTTP', () => {
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: PATIENT_SEARCH_LIMITED_EVENT, limit: 'facility' }));
     });
 
+    describe('5 wrong tries with one Health ID, per facility in an hour', () => {
+      /** The Health ID's row in auth.otp_rate_limits, as the statements of auth/rate-limit.ts keep it. */
+      let row: { request_count: number; window_started_at: Date; blocked_until: Date | null } | undefined;
+      const wrong = (healthId = 'HID-QSAA22') => bucket('patient-search-health-id', `${facilityId}\0${healthId}`);
+      const outcomes = (outcome: string) => () => ({ rows: [outcome === 'found' ? card(1, 'AA22', false) : only(outcome, 'everywhere')] });
+      const alerts = () => warn.mock.calls.map(([line]) => (line as unknown as { limit?: string }).limit);
+
+      beforeEach(() => {
+        row = undefined;
+        handlers['coalesce(blocked_until > clock_timestamp()'] = ([, name]) => ({
+          rows: name === wrong() && row ? [{ blocked: (row.blocked_until?.getTime() ?? 0) > Date.now() }] : [] });
+        handlers['from auth.otp_rate_limits'] = ([, name]) => ({ rows: name === wrong() && row ? [{ ...row }] : [] });
+        handlers['insert into auth.otp_rate_limits'] = ([, name, expired, count, blocked, seconds]) => {
+          if (name === wrong()) {
+            row = { request_count: count as number, window_started_at: expired || !row ? new Date() : row.window_started_at,
+              blocked_until: blocked ? new Date(Date.now() + (seconds as number) * 1000) : null };
+          }
+          return { rows: [] };
+        };
+        handlers['identity.staff_patient_search'] = outcomes('no_match');
+      });
+
+      it('answers five; the sixth, right or wrong, is refused without searching, and says what to do', async () => {
+        for (const lastName of ['Bello', 'Musa', 'Okafor', 'Sani', 'Eze']) {
+          const answer = await search({ healthId: 'HID-QSAA22', lastName });
+          expect([answer.status, answer.body.outcome]).toEqual([200, 'no_match']);
+        }
+        // The alert is written with the fifth: whoever guesses may stop there.
+        expect(alerts()).toEqual(['health_id']);
+        handlers['identity.staff_patient_search'] = outcomes('found');
+        const sixth = await search({ healthId: 'hid-qsaa22', lastName: 'Right' });
+        expect([sixth.status, sixth.body.code, sixth.body.detail]).toEqual([429, 'PATIENT_SEARCH_HEALTH_ID_LIMITED',
+          PATIENT_SEARCH_MESSAGES.healthIdLimited]);
+        expect(sqlCalls('identity.staff_patient_search')).toHaveLength(5);
+        expect(alerts()).toEqual(['health_id', 'health_id']);
+        expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'identity.patient.search', outcome: 'denied',
+          details: { mode: 'standard', criteria: ['last_name', 'health_id'], refusal: 'limited_health_id' } }));
+        expect(JSON.stringify(warn.mock.calls) + auditEvents()).not.toMatch(/HID-|bello|right/i);
+      });
+
+      it('another Health ID, and this one with keys that find only own patients, are still searched for and not counted', async () => {
+        row = { request_count: 5, window_started_at: new Date(), blocked_until: new Date(Date.now() + 1000) };
+        expect((await search({ healthId: 'HID-QSAA22', dateOfBirth: '1990-05-01' })).status).toBe(429);
+        expect((await search({ healthId: 'HID-QSAB22', dateOfBirth: '1990-05-01' })).status).toBe(200);
+        const before = row;
+        for (const more of [{}, { firstName: 'Amaka' }, { phone: '08030000001' }]) {
+          expect((await search({ healthId: 'HID-QSAA22', ...more })).status).toBe(200);
+        }
+        expect(row).toBe(before);
+      });
+
+      it.each(['found', 'no_such_health_id'])('a search that answers %s is not counted', async (outcome) => {
+        handlers['identity.staff_patient_search'] = outcomes(outcome);
+        for (let n = 0; n < 6; n += 1) expect((await search({ healthId: 'HID-QSAA22', lastName: 'Okafor' })).status).toBe(200);
+        expect(row).toBeUndefined();
+      });
+
+      it('a wrong name without a Health ID is not counted', async () => {
+        await search({ firstName: 'Amaka', lastName: 'Okafor', dateOfBirth: '1990-05-01' });
+        expect(sqlCalls('insert into auth.otp_rate_limits').map((call) => call.values[1])).toEqual([
+          bucket('patient-search-member', membershipId), bucket('patient-search-facility', facilityId)]);
+      });
+
+      it('takes the lock of the facility and the Health ID before it looks and searches, and counts in the same transaction', async () => {
+        await search({ healthId: 'HID-QSAA22', lastName: 'Okafor' });
+        const at = (needle: string, value: string) => calls.findIndex((call) => call.sql.includes(needle)
+          && call.values.some((given) => typeof given === 'string' && given.includes(value)));
+        const order = [at('pg_advisory_xact_lock', wrong()), at('coalesce(blocked_until', wrong()),
+          at('identity.staff_patient_search', 'HID-QSAA22'), at('insert into auth.otp_rate_limits', wrong())];
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+        expect(order[0]).toBeGreaterThan(-1);
+        // One transaction counts the member and the facility, one searches and counts the wrong try.
+        expect(contexts).toHaveLength(2);
+      });
+
+      it('a search that fails answers 503 and is not counted', async () => {
+        handlers['identity.staff_patient_search'] = () => { throw databaseError('XX000', 'internal'); };
+        expect((await search({ healthId: 'HID-QSAA22', lastName: 'Okafor' })).status).toBe(503);
+        expect(row).toBeUndefined();
+      });
+    });
+
     it.each([
       ['42501', 'PATIENT_SEARCH_NOT_PERMITTED', 403, 'PATIENT_SEARCH_NOT_PERMITTED', 'denied'],
       ['22023', 'PATIENT_SEARCH_INVALID', 400, 'PATIENT_SEARCH_INVALID', 'denied'],

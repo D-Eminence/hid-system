@@ -42,6 +42,17 @@ export interface CredentialIdentity {
     hash: string;
     expectedRowVersion: number;
   };
+  /**
+   * A password sign-in: the account row's versions as read in the statement
+   * whose hash the password was checked against. TokenService.issue answers
+   * CredentialsChangedDuringSignIn (401) unless the account still holds both
+   * when the session is stored, so a password change, reset or suspension
+   * that commits meanwhile is never missed (Ola's S4 on #349).
+   */
+  verifiedAccount?: {
+    rowVersion: number;
+    tokenVersion: number;
+  };
 }
 
 /**

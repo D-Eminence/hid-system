@@ -2,6 +2,7 @@ import { Transform, type TransformFnParams } from 'class-transformer';
 import {
   IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
+import { IsCalendarDay } from '../../common/broken-requests';
 import { IsOptionalButNotNull } from '../../common/validation';
 import { MATCH_REF_PATTERN } from '../worklist/visit-queue.dto';
 
@@ -22,8 +23,6 @@ const statusList = ({ value }: TransformFnParams): unknown =>
 
 /** No control characters (the database refuses them too). */
 const NO_CONTROL = /^[^\p{Cc}]*$/u;
-/** A Lagos calendar day. */
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A booking reason: 0-200 characters, a short reason and never a diagnosis. */
 const REASON_MAX = 200;
 
@@ -78,7 +77,7 @@ export class BookAppointmentDto {
 
 /** GET ehr/appointments?day=YYYY-MM-DD[&clinicId][&clinicianMembershipId][&status=booked,checked_in][&limit][&cursor]. */
 export class ListAppointmentsQueryDto {
-  @Matches(DAY, { message: 'day must be a date (YYYY-MM-DD)' })
+  @IsCalendarDay({ message: 'day must be a date (YYYY-MM-DD)' })
   day!: string;
 
   @IsOptionalButNotNull()

@@ -69,4 +69,12 @@ describe('NotificationOtpClient sharing emails (0095)', () => {
       .resolves.toEqual({ outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' });
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  it('posts a demo request keyed by the stored request, and names no recipient', async () => {
+    const notification = client();
+    await expect(notification.deliverDemoRequest({ requestId: 'd-1', details: { contactName: 'Ada', productCode: 'ehr' },
+      receivedAt: new Date('2026-12-31T00:45:00Z'), correlationId: 'c-1' })).resolves.toEqual({ outcome: 'accepted', provider: 'ses' });
+    expect(sent()).toEqual([{ route: 'demo-request', key: 'demo-request:d-1', body: { contactName: 'Ada', productCode: 'ehr',
+      receivedAt: '2026-12-31T00:45:00.000Z', plan } }]);
+  });
 });

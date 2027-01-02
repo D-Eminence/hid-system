@@ -3,27 +3,34 @@ import {
   Equals, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength,
   registerDecorator, ValidateIf, type ValidationArguments,
 } from 'class-validator';
-import { acceptableStaffPersonName } from '../staff-names';
-import { LICENCE_BODIES, type LicenceBody, STAFF_ROLES, type StaffRole, staffRoleLicenceBody } from '../staff-licence';
+import { acceptableChosenStaffName, normalizeChosenStaffName } from '../staff-names';
+import { CHANGEABLE_STAFF_ROLES, LICENCE_BODIES, type LicenceBody, STAFF_ROLES, type StaffRole, staffRoleLicenceBody }
+  from '../staff-licence';
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
+const chosenName = ({ value }: { value: unknown }) => typeof value === 'string' ? normalizeChosenStaffName(value) : value;
 const trimLower = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value;
 const absent = (value: unknown) => value === undefined || value === null;
 
-/** An invitee's full name: a person's name of 2-80 characters with no reserved word (S3). */
+/**
+ * An invitee's full name (S3), as a name is chosen now: trimmed and in NFC
+ * (the transform), each word starting with a letter, no invisible character,
+ * one script, 2-80 characters and no reserved word (acceptableChosenStaffName;
+ * the owner's decision of 7 December 2026 on #349).
+ */
 function IsStaffPersonName(): PropertyDecorator {
   return (target: object, propertyName: string | symbol) => registerDecorator({
     name: 'isStaffPersonName', target: target.constructor, propertyName: String(propertyName),
-    options: { message: `${String(propertyName)} must be a person's full name of 2 to 80 letters, without digits, `
-      + 'punctuation or the words Health ID, HID, support, admin, administrator or ministry' },
-    validator: { validate: (value: unknown) => typeof value === 'string' && acceptableStaffPersonName(value) },
+    options: { message: `${String(propertyName)} must be a person's full name of 2 to 80 letters in one alphabet, `
+      + 'without digits, punctuation or the words Health ID, HID, support, admin, administrator or ministry' },
+    validator: { validate: (value: unknown) => typeof value === 'string' && acceptableChosenStaffName(value) },
   });
 }
 
 /**
- * The licence goes with the role (SPEC 4.2): a receptionist has none (both
- * fields absent); every other role has the body its regulator issues and a
- * number. Placed on `role`, it reads the licence fields of the same object.
+ * The licence goes with the role (SPEC 4.2): a receptionist and a community
+ * health worker (CHW-1) have none (both fields absent); every other role has
+ * the body its regulator issues and a number. Placed on `role`, it reads the licence fields of the same object.
  */
 export function LicenceMatchesRole(): PropertyDecorator {
   return (target: object, propertyName: string | symbol) => registerDecorator({
@@ -67,12 +74,12 @@ export class ExpectedVersionDto {
 
 /**
  * Invite a member of staff (SPEC 4.4). The name is the person's own; the
- * email is lower-cased; the role is one of the five invitable roles (the
+ * email is lower-cased; the role is one of the invitable roles (the
  * facility's type narrows them, which the database decides); the licence goes
  * with the role; the administrator attests and re-enters their password.
  */
 export class CreateStaffInvitationDto {
-  @Transform(trim) @IsString() @IsStaffPersonName()
+  @Transform(chosenName) @IsString() @IsStaffPersonName()
   name!: string;
 
   @Transform(trimLower) @IsString() @IsEmail() @MaxLength(254)
@@ -103,9 +110,12 @@ export class EndFacilityStaffDto extends ExpectedVersionDto {
   currentPassword!: string;
 }
 
-/** Change a member's role (SPEC 4.5): as an invitation's role and licence, with a reason and the password. */
+/**
+ * Change a member's role (SPEC 4.5): as an invitation's role and licence, with a reason and the password. Not the
+ * community health worker (CHW-1, 0176): SX-4's add and remove give that role, and the database's change refuses it.
+ */
 export class ChangeFacilityStaffRoleDto extends ExpectedVersionDto {
-  @IsIn(STAFF_ROLES) @LicenceMatchesRole()
+  @IsIn(CHANGEABLE_STAFF_ROLES) @LicenceMatchesRole()
   role!: StaffRole;
 
   @IsOptional() @IsIn(LICENCE_BODIES)
@@ -157,9 +167,9 @@ export class OpenStaffInvitationDto {
   turnstileToken?: string;
 }
 
-/** Set the password of a new or dormant account (SPEC 4.8): 12-256 characters. */
+/** Set the password of a new or dormant account (SPEC 4.8): 8-256 characters. */
 export class AcceptStaffInvitationDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
   password!: string;
 }
 

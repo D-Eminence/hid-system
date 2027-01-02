@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { IdentityModule } from '../identity/identity.module';
 import { OutreachInvitationsController, OutreachInvitationsPreviewController, OutreachInvitationsPublicController,
-  OutreachInvitationsSignedInController } from './outreach-invitations.controller';
+  OutreachInvitationsSignedInController, OutreachTeamController } from './outreach-invitations.controller';
 import { OutreachInvitationsService } from './outreach-invitations.service';
 import { OutreachOrganiserAccountController, OutreachOrganiserController } from './outreach-organiser.controller';
 import { OutreachOrganiserService } from './outreach-organiser.service';
@@ -20,7 +20,7 @@ import { OutreachCampaignsAdminController, OutreachOrganisersAdminController, Ou
   imports: [AuthModule, IdentityModule],
   controllers: [OutreachOrganiserAccountController, OutreachOrganiserController,
     OutreachInvitationsSignedInController, OutreachInvitationsPublicController, OutreachInvitationsPreviewController,
-    OutreachInvitationsController,
+    OutreachInvitationsController, OutreachTeamController,
     OutreachOrganisersAdminController, OutreachCampaignsAdminController, OutreachRegistrationsAdminController],
   providers: [OutreachOrganiserService, OutreachInvitationsService, OutreachOrganisersAdminService,
     OutreachRetentionSweeper],

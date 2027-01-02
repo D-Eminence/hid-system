@@ -148,6 +148,21 @@ describe('C1: one batch call for the page', () => {
       collectedAt: '2026-11-20T08:30:00.000Z', lastResultAt: '2026-11-20T10:05:00.000Z' });
   });
 
+  it('keeps lab-api\'s mark of a result being corrected in the batch form, and leaves a missing one out', async () => {
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: order(n), status: 'sample_collected',
+      receivedAt: null, collectedAt: null, lastResultAt: null, ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ patients: [
+      { patientId: patient(1), outcome: 'answered', items: [item(1, { correctionPending: true }), item(2, {})] },
+      { patientId: patient(2), outcome: 'answered', items: [item(3, { correctionPending: false })] }] }));
+    const progress = await service().labForPatients(context, [
+      { patientId: patient(1), items: [{ id: order(1), status: 'active' }, { id: order(2), status: 'active' }] },
+      { patientId: patient(2), items: [{ id: order(3), status: 'active' }] }]);
+    const taken = { status: 'sample_collected', receivedAt: null, collectedAt: null, lastResultAt: null };
+    expect(progress.get(order(1))).toStrictEqual({ ...taken, correctionPending: true });
+    expect(progress.get(order(2))).toStrictEqual(taken);
+    expect(progress.get(order(3))).toStrictEqual({ ...taken, correctionPending: false });
+  });
+
   it('makes no call when nothing is sendable, and every id is not received', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch');
     const progress = await service().pharmacyForPatients(context, [
@@ -197,6 +212,8 @@ describe('C2: headers', () => {
     expect(headersOf(pharmacyCall![1]).get('x-hid-own-progress-accepted')).toBe('ord4');
     expect(headersOf(labCall![1]).has('x-hid-own-progress')).toBe(false);
     expect(headersOf(labCall![1]).has('x-hid-own-progress-accepted')).toBe(false);
+    expect(headersOf(labCall![1]).get('x-hid-lab-progress')).toBe('result-withdrawn');
+    expect(headersOf(pharmacyCall![1]).has('x-hid-lab-progress')).toBe(false);
   });
 
   it('sends the workload token instead of the shared secret in jwt mode', async () => {
@@ -302,6 +319,18 @@ describe('C4: each patient\'s entry', () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [accepted] }));
     expect((await service().pharmacy(context, patient(1), [{ id: order(1) }])).get(order(1)))
       .toEqual(progress.get(order(1)));
+  });
+
+  it('passes the laboratory\'s withdrawn flag on for the entry that has it, as lab() does', async () => {
+    const item = (n: number, fields: object) => ({ sourceEhrOrderId: order(n), status: 'some_results_ready',
+      receivedAt: '2026-11-20T08:10:00.000Z', collectedAt: '2026-11-20T08:12:00.000Z', lastResultAt: '2026-11-20T09:00:00.000Z', ...fields });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ patients: [
+      { patientId: patient(1), outcome: 'answered', items: [item(1, { withdrawn: true })] },
+      { patientId: patient(2), outcome: 'answered', items: [item(2, {})] },
+    ] }));
+    const progress = await service().labForPatients(context, onePerPatient(2));
+    expect(progress.get(order(1))).toMatchObject({ status: 'some_results_ready', withdrawn: true });
+    expect(progress.get(order(2))).not.toHaveProperty('withdrawn');
   });
 
   it('leaves out the groups that are empty and the parentheses when no code is logged', async () => {

@@ -289,6 +289,15 @@ describe('EHR-C7 the waiting list (0135)', () => {
       return { database, calls, values };
     }
 
+    it('asks for a cancelled change to be made again, and for nothing else to be', async () => {
+      const changed = fakeDatabase([{ outcome: 'updated', ...cardRow({ triage_level: 1 }) }]);
+      await new VisitQueueService(changed.database).update(context, entryId, { expectedRowVersion: 2, triageLevel: 1 });
+      expect(jest.mocked(changed.database.withTransaction).mock.calls[0]?.[2]).toEqual({ repeatWhenCancelled: true });
+      const listed = fakeDatabase([cardRow()]);
+      await new VisitQueueService(listed.database).list(context, false);
+      expect(jest.mocked(listed.database.withTransaction).mock.calls[0]?.[2]).toEqual({});
+    });
+
     it('while the board is on, marks the board patient\'s row and sends a change to 0135\'s update (the guard decides)',
       async () => {
         const listed = boardDatabase([cardRow()]);

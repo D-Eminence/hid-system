@@ -84,7 +84,8 @@ export class PatientEvidenceService {
         cursors.add(result.nextCursor);cursor=result.nextCursor;
       }
     } catch(error) {
-      if(signal?.aborted)throw error;
+      // The turn's time is over, and the laboratory isn't what stopped it: the turn answers with its own code.
+      signal?.throwIfAborted();
       if(error instanceof DomainProblem && error.getStatus()<500 && error.getStatus()!==404)throw error;
       unavailable.push(LAB_UNAVAILABLE);
       // Do not use a partial, failed multi-page Lab response as a complete history.

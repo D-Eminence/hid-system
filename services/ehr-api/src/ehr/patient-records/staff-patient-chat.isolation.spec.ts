@@ -14,6 +14,7 @@ import type { Evidence } from './patient-evidence.types';
 import { StaffChatHistoryService } from './staff-chat-history.service';
 import { STAFF_SOURCE_PERMISSIONS, StaffChatScopeService } from './staff-chat-scope.service';
 import { STAFF_ATTACHMENT_TEXT_QUERY, StaffEvidenceService } from './staff-evidence.service';
+import { ALLERGIES_NOT_READ, STAFF_ANSWER_LIMIT } from './staff-chat-allergies';
 import { StaffPatientChatController } from './staff-patient-chat.controller';
 
 jest.mock('../../config/environment', () => ({ getEnvironment: () => ({ AI_ENABLED: true,
@@ -72,6 +73,7 @@ function setup() {
     calls.push({ sql, params });
     const rows = (value: unknown[]) => ({ rows: value });
     if (sql.includes('set_config(')) return rows([]);
+    if (sql.includes('ehr.staff_chat_context(')) return rows([{ allowed: true, late: false }]);
     if (sql === STAFF_EVIDENCE_QUERY) return rows(params[1] === '' ? data.evidence : []);
     if (sql === STAFF_ATTACHMENT_TEXT_QUERY) return rows(data.documents);
     if (sql.startsWith('insert into ehr.staff_chat_state')) return rows([]);
@@ -127,6 +129,15 @@ function setup() {
 }
 const savedExchanges = (calls: { sql: string; params: unknown[] }[]) => calls.filter(c => c.sql.includes('insert into ehr.staff_chat_messages'));
 
+describe('an answer of the model that the database can\'t store', () => {
+  it('is saved with the sign for an unreadable character: the person who asked did nothing wrong', async () => {
+    const s = setup();
+    s.claude.answer.mockResolvedValue('Recorded\0 item \ud83d [1].');
+    expect((await s.ask('Summarise this patient')).status).toBe('ready');
+    expect(s.stored[0]!.reply).toMatchObject({ answer: `Recorded\ufffd item \ufffd [1].\n\n${ALLERGIES_NOT_READ}` });
+  });
+});
+
 describe('C1: a chat for patient A cannot reach patient B through the question', () => {
   it.each(['summary', 'search'])('keeps every read, Lab, Identity and model call on A (%s plan)', async recordIntent => {
     const s = setup();
@@ -149,6 +160,8 @@ describe('C1: a chat for patient A cannot reach patient B through the question',
     expect(s.identity.staffPatientProfile.mock.calls.every(c => c[0] === A)).toBe(true);
     expect(s.lab.staffReleasedResults).toHaveBeenCalled();
     expect((s.lab.staffReleasedResults.mock.calls as unknown[][]).every(c => c[1] === A)).toBe(true);
+    // The chat labels each row verified and released, so it never asks for the results being corrected.
+    expect((s.lab.staffReleasedResults.mock.calls as unknown[][]).every(c => c.length === 4)).toBe(true);
     const payload = s.claude.answer.mock.calls[0]![1];
     expect(JSON.stringify(payload)).not.toContain(B);
     expect(payload.every(source => source.kind !== 'profile' || source.id === A)).toBe(true);
@@ -225,6 +238,39 @@ describe('C3: a chat opened before access ended is refused afterwards', () => {
     expect(savedExchanges(s.calls)).toHaveLength(0);
   });
 
+  it.each([['lets the laboratory answer', false], ['cuts the laboratory off, which then looks like an outage', true]])('saves nothing when the time of the question runs out while the save reads the record once more, and %s', async (_how, cutOff) => {
+    const s = setup(); const stop = new AbortController();
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+    let answered = false;
+    s.claude.answer.mockImplementationOnce(async () => { answered = true; return 'Recorded item [1].'; });
+    s.lab.staffReleasedResults.mockImplementation((async (_context: unknown, _patient: string, _cursor?: string, signal?: AbortSignal) => {
+      // The sources are looked at once more before the save, without the limit: that read can't be cut off.
+      if (answered && (signal || !cutOff)) {
+        stop.abort();
+        if (cutOff) throw new DomainProblem(503, 'LAB_SERVICE_UNAVAILABLE', 'Lab service is unavailable');
+      }
+      return { records: [labResultA], nextCursor: null };
+    }) as never);
+    await expect(s.ask('Summarise this patient')).rejects.toMatchObject({ status: 503, code: 'PATIENT_CHAT_UNAVAILABLE' });
+    expect(stop.signal.aborted).toBe(true);
+    expect(savedExchanges(s.calls)).toHaveLength(0);
+    timeout.mockRestore();
+  });
+
+  it('saves nothing when that time runs out after the last reading, right before the answer is written', async () => {
+    const s = setup(); const stop = new AbortController();
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+    const query = s.query.getMockImplementation()!;
+    s.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('select generation from ehr.staff_chat_state') && s.claude.answer.mock.calls.length) stop.abort();
+      return query(sql, params);
+    });
+    await expect(s.ask('Summarise this patient')).rejects.toMatchObject({ status: 503, code: 'PATIENT_CHAT_UNAVAILABLE' });
+    expect(stop.signal.aborted).toBe(true);
+    expect(savedExchanges(s.calls)).toHaveLength(0);
+    timeout.mockRestore();
+  });
+
   it('refuses history and source reads with 403 once access has ended', async () => {
     const s = setup();
     await s.ask('Summarise this patient');
@@ -272,8 +318,8 @@ describe('C4: patient-chat exclusions do not affect staff answers', () => {
     expect(payload).toContain('Synthetic correction reason: transcription error');
     expect(sources.find(r => r.kind === 'profile')).toMatchObject({ title: 'Patient profile',
       fields: { firstName: 'Ngozi', lastName: 'Eze', fullName: 'Ngozi Eze', dateOfBirth: '1990-04-12', gender: 'female' } });
-    // The answer is exactly what was generated (no server-added lines), and every selected source is listed.
-    expect(reply.answer).toBe(sources.map((_r, i) => `Recorded item [${i + 1}].`).join(' '));
+    // What was generated, then only the line on the allergies the chat does not read; every selected source is listed.
+    expect(reply.answer).toBe(`${sources.map((_r, i) => `Recorded item [${i + 1}].`).join(' ')}\n\n${ALLERGIES_NOT_READ}`);
     expect(reply.answer).not.toMatch(/Talk to your doctor|lab is correcting/i);
     expect(reply.sources.map(r => r.number)).toEqual(sources.map((_r, i) => i + 1));
     expect(reply.sources.map(r => (r as { originLabel?: string }).originLabel)).toContain("The patient's Health ID profile");
@@ -319,6 +365,25 @@ describe('C5: staff history belongs to this patient only', () => {
     expect(history.exchanges).toHaveLength(1);
     expect(history.exchanges[0]).toMatchObject({ question: 'Summarise this patient' });
     expect(JSON.stringify(history)).not.toContain('sourceBindings');
+  });
+
+  it('gives an answer saved before it carried the line on allergies with that line, to the page and to the model', async () => {
+    const s = setup();
+    const coverage = { complete: true, recordCount: 1, selectedCount: 1, pendingDocuments: 0, unavailable: [] };
+    const saved = (id: string, question: string, answer: string, more: object = {}) => s.stored.push({ id, question,
+      reply: { status: 'ready', answer, sources: [], ...more }, createdAt: new Date(at), sourceBindings: [] });
+    saved('old', 'Last pulse?', 'Nothing matching.', { coverage });
+    saved('hello', 'Good morning', 'Good morning.');
+    saved('talk', 'Can she take it?', 'Ask me about the record.');
+    saved('new', 'Now?', `Nothing matching.\n\n${ALLERGIES_NOT_READ}`, { coverage });
+    saved('long', 'Everything', 'x'.repeat(STAFF_ANSWER_LIMIT + 1), { coverage });
+    const answers = (await s.controller.read(A, s.request)).exchanges.map(e => e.reply.answer);
+    const line = `\n\n${ALLERGIES_NOT_READ}`;
+    // The page reads at most 4000 characters: one that leaves no room comes as it was saved.
+    expect(answers).toEqual([`Nothing matching.${line}`, 'Good morning.', `Ask me about the record.${line}`, `Nothing matching.${line}`, 'x'.repeat(STAFF_ANSWER_LIMIT + 1)]);
+    await s.ask('And now?');
+    const told = s.claude.plan.mock.calls.at(-1)![1] as Array<{ answer: string }>;
+    expect(told.map(e => e.answer)).toEqual(answers.slice(-4));
   });
 
   it('hides a saved exchange whose source is not one of this patient\'s current records', async () => {

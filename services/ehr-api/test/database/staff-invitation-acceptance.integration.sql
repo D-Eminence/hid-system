@@ -14,7 +14,10 @@
 --   2. every account case, including a held membership and an only
 --      membership at a suspended facility ('unavailable'), ended memberships
 --      only ('dormant_staff', also pending_reset), and a typed-mode dormant
---      case answering link_required with no session;
+--      case answering link_required with no session; rename B (0173): when
+--      the inviter's display name differs from the registered name, the
+--      opened invitation, a signed-in preview and the administrator's
+--      invitations list name the inviter by both;
 --   3. prepare's 5 attempts and its answers;
 --   4. accept 'new': every row, the strict hash, license_number never
 --      written, the session used once; accept 'dormant_staff': password,
@@ -28,6 +31,8 @@
 --      existing member, a second facility non-primary, an ended membership
 --      reused, one staff audit row at the inviting facility, none on a
 --      refusal;
+--   5c. a community health worker's invitation (0176): no licence, refused
+--      at a laboratory, accepted with no attestation;
 --   6. the control closes every public and signed-in command (55000).
 -- See provider-self-enrollment.integration.sql for why FORCE is lifted on
 -- the control table when its owner cannot bypass row-level security.
@@ -478,6 +483,52 @@ do $$ begin
   end if;
 end $$;
 
+-- Rename B (0173, the owner's decision of 7 December 2026): facility 1's administrator, registered as Ada Accept
+-- Admin, takes another display name. The page the invitee opens, a signed-in preview and the administrator's
+-- invitations list then name the inviter "<display name> (registered as <registered name>)". The name is put back
+-- after.
+do $$ begin
+  if (select staff.full_name from identity.staff staff
+       where staff.account_id = current_setting('hid.test.a_account_1')::uuid) is distinct from 'Ada Accept Admin' then
+    raise exception 'Rename B: facility 1''s administrator is not registered as Ada Accept Admin';
+  end if;
+end $$;
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Ada Shown Admin' where id = current_setting('hid.test.a_account_1')::uuid;
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+do $$
+declare
+  opened record;
+  previewed record;
+  listed record;
+begin
+  perform pg_temp.as_public('accept-rename-b-open');
+  select * into opened from identity.open_staff_invitation('d3970000-0000-4000-8000-000000000020',
+    pg_temp.hmac('link-20'), null, null, pg_temp.hmac('session-20-rename-b'));
+  if opened.result <> 'ready' or opened.inviter_name is distinct from 'Ada Shown Admin (registered as Ada Accept Admin)'
+  then
+    raise exception 'Rename B: the opened invitation names its inviter as %', row_to_json(opened);
+  end if;
+  perform pg_temp.as_person(20, 'accept-rename-b-preview');
+  select * into previewed from identity.preview_staff_invitation_for_account('d3970000-0000-4000-8000-000000000020',
+    pg_temp.hmac('link-20'), null);
+  if previewed.result <> 'ready'
+     or previewed.inviter_name is distinct from 'Ada Shown Admin (registered as Ada Accept Admin)' then
+    raise exception 'Rename B: the signed-in preview names its inviter as %', row_to_json(previewed);
+  end if;
+  perform pg_temp.as_admin(1, 'accept-rename-b-list');
+  select * into listed from identity.list_facility_staff_invitations() item
+   where item.invitation_id = 'd3970000-0000-4000-8000-000000000020';
+  if listed.invited_by_name is distinct from 'Ada Shown Admin (registered as Ada Accept Admin)' then
+    raise exception 'Rename B: the invitations list names the inviter as %', row_to_json(listed);
+  end if;
+end $$;
+reset role;
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Ada Accept Admin' where id = current_setting('hid.test.a_account_1')::uuid;
+set local session_replication_role = origin;
+
 -- 3. Prepare: 5 attempts, then the session ends.
 set local role hid_identity_api_runtime;
 select pg_temp.as_public('accept-prepare');
@@ -847,6 +898,69 @@ do $$ begin
   end if;
 end $$;
 reset role;
+
+-- 5c. A community health worker's invitation (0176, CHW-1, Q130 A): invited at
+-- the hospital with no licence (with one it is refused, and the laboratory
+-- cannot invite the role), opened and accepted as a new account; the
+-- membership and its one role are the community health worker's and no
+-- licence attestation is written. Undone afterwards (savepoint).
+savepoint chw_invitation;
+set local role hid_identity_api_runtime;
+select pg_temp.as_admin(1, 'accept-chw-invite');
+do $$
+begin
+  begin
+    perform pg_temp.invite(1, 40, 'chw.licensed@accept-people.invalid', 'community_health_worker', 'MDCN', 'MDCN/40');
+    raise exception '5c-a: a community health worker was invited with a licence';
+  exception when others then
+    if sqlstate <> '22023' or sqlerrm <> 'STAFF_INVITATION_INVALID' then raise; end if;
+  end;
+  perform pg_temp.as_admin(2, 'accept-chw-invite-lab');
+  begin
+    perform pg_temp.invite(2, 141, 'chw.lab@accept-people.invalid', 'community_health_worker');
+    raise exception '5c-b: a laboratory invited a community health worker';
+  exception when others then
+    if sqlstate <> '22023' or sqlerrm <> 'STAFF_INVITATION_ROLE_NOT_ALLOWED' then raise; end if;
+  end;
+  perform pg_temp.as_admin(1, 'accept-chw-invite');
+  perform pg_temp.invite(1, 41, 'chw.new@accept-people.invalid', 'community_health_worker', null, null, 'Efe Fieldworker');
+end $$;
+select pg_temp.as_public('accept-chw-accept');
+do $$
+declare prepared record; accepted record;
+begin
+  if pg_temp.result_of(pg_temp.open_link(41, 'link-41', 'session-41')) <> 'ready' then
+    raise exception '5c-c: opening the community health worker''s invitation did not answer ready';
+  end if;
+  select * into prepared from identity.prepare_staff_invitation_acceptance(pg_temp.hmac('session-41'));
+  if prepared.result <> 'ready' or prepared.account_case <> 'new' then
+    raise exception '5c-d: prepare answered %', row_to_json(prepared);
+  end if;
+  select * into accepted from identity.accept_staff_invitation_with_password(pg_temp.hmac('session-41'),
+    '$argon2id$v=19$m=65536,t=3,p=1$' || repeat('c', 22) || '$' || repeat('w', 43));
+  if accepted.account_case <> 'new' or accepted.role_code <> 'community_health_worker'
+     or accepted.facility_id <> current_setting('hid.test.a_facility_1')::uuid then
+    raise exception '5c-e: accepting answered %', row_to_json(accepted);
+  end if;
+  perform set_config('hid.test.chw_membership', accepted.membership_id::text, true);
+end $$;
+reset role;
+do $$ begin
+  if (select string_agg(role_code || ':' || grant_reason, ',') from auth.account_roles
+       where membership_id = current_setting('hid.test.chw_membership')::uuid and revoked_at is null)
+     <> 'community_health_worker:Staff invitation accepted; licence vouched by the facility administrator'
+     or not exists (select 1 from identity.staff_facility_memberships
+                     where id = current_setting('hid.test.chw_membership')::uuid and active
+                       and membership_role = 'community_health_worker' and app_role = 'community_health_worker')
+     or exists (select 1 from identity.staff_licence_attestations
+                 where membership_id = current_setting('hid.test.chw_membership')::uuid)
+     or not exists (select 1 from identity.staff_invitations
+                     where id = 'd3970000-0000-4000-8000-000000000041' and status = 'accepted'
+                       and role_code = 'community_health_worker' and licence_body is null and licence_number is null) then
+    raise exception '5c-f: the community health worker''s membership, role, attestation or invitation is wrong';
+  end if;
+end $$;
+rollback to savepoint chw_invitation;
 
 -- 6. The control closes every public and signed-in command.
 set local role hid_identity_api_runtime;

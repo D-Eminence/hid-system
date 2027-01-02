@@ -78,14 +78,58 @@ export interface LabWorkItem {
   accessionNumber?: string | null;
   specimenStatuses?: string[];
   openWork?: boolean;
+  /** true on a listed work item that is closed because its result was withdrawn; absent on every other. */
+  withdrawn?: true;
   /** lab-api's own shapes (order-route-cards.ts): the route card, and the patient when one may be shown. */
   orderRoute?: unknown;
   patient?: unknown;
 }
 
+/** Why the laboratory withdrew a result: the only reasons POST /api/v1/lab/results/:id/withdraw takes. */
+export type LabWithdrawalReason = 'other_person' | 'sample_mix_up' | 'sample_unusable' | 'result_not_reliable'
+  | 'wrong_test_or_double';
+
+/** The body of POST /api/v1/lab/results/:id/withdraw (lab.result.entered-in-error, Idempotency-Key required). */
+export interface LabWithdrawResultInput {
+  expectedResultVersion: number;
+  reason: LabWithdrawalReason;
+}
+
+/**
+ * `withdrawal` on a result any version of which was withdrawn; absent
+ * otherwise. `reason` is null when it is not one of the codes. `byYou` is for
+ * laboratory staff only (not on the released view). `releasedAt` (the first
+ * release of any version) and `wasCritical` (a released version was flagged
+ * critical) are on the released view only, which has no revisions of it.
+ */
+export interface LabResultWithdrawal {
+  at: string;
+  reason: LabWithdrawalReason | null;
+  byYou?: boolean;
+  releasedAt?: string;
+  wasCritical?: boolean;
+}
+
 export interface PatientLabPage {
-  records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>}>;
+  /**
+   * `sourceEhrOrderId` and `sourceEncounterId`: with `markCorrections` only, the EHR lab request and visit that the
+   * result answers; null when the caller may not read the order or another facility sent it, missing from an older
+   * lab-api. The EHR checks them against its own rows before it passes them on.
+   */
+  records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>;
+    sourceEhrOrderId?:string|null;sourceEncounterId?:string|null}>;
   nextCursor: string | null;
+  /**
+   * The staff read with `markCorrections` only: 'marked' says that this is lab-api's one page of the newest released
+   * results, by the time of their last release, and apart from them the results being corrected, as marked rows
+   * (`fields.correctionPending` true, no value), a few of each and without a cursor. `moreReleased` and
+   * `moreBeingCorrected` say whether there are more of each kind. All three are missing from a lab-api that does not
+   * know the option: its page is in the order of the ids, and a result being corrected is missing from it without a
+   * word.
+   */
+  corrections?: 'marked';
+  moreReleased?: boolean;
+  moreBeingCorrected?: boolean;
 }
 
 /** One imported (OCR or external) Lab report with its transcribed observations, as GET /api/v1/lab/imports returns it. */
@@ -124,12 +168,22 @@ export class LabApiClient {
     return this.releasedPage('/api/v1/lab/internal/me/released-results',context,cursor,signal);
   }
 
-  async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal):Promise<PatientLabPage> {
-    return this.releasedPage('/api/v1/lab/internal/patients/'+encodeURIComponent(patientId)+'/released-results',context,cursor,signal);
+  /**
+   * `markCorrections` asks for the newest released results and, apart from them, the results being corrected, as marked
+   * rows without a value (`corrections: 'marked'` on the page says that lab-api answered them). Only for a caller that
+   * keeps the two apart, and not together with a cursor, which lab-api then refuses; without it the request is the one
+   * an older lab-api knows.
+   */
+  async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
+    options:{markCorrections?:boolean}={}):Promise<PatientLabPage> {
+    return this.releasedPage('/api/v1/lab/internal/patients/'+encodeURIComponent(patientId)+'/released-results',context,cursor,
+      signal,options.markCorrections===true?['corrections=marked']:[]);
   }
 
-  private async releasedPage(path:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal):Promise<PatientLabPage> {
-    const value=await this.request(path+(cursor?'?cursor='+encodeURIComponent(cursor):''),'GET',undefined,context,undefined,'ehr-api',signal);
+  private async releasedPage(path:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
+    options:readonly string[]=[]):Promise<PatientLabPage> {
+    const query=[...(cursor?['cursor='+encodeURIComponent(cursor)]:[]),...options].join('&');
+    const value=await this.request(path+(query?'?'+query:''),'GET',undefined,context,undefined,'ehr-api',signal);
     const page=value as PatientLabPage;
     if (!page || !Array.isArray(page.records) || page.records.length>200
       || (page.nextCursor!==null && (typeof page.nextCursor!=='string' || !/^[a-f0-9-]{36}$/i.test(page.nextCursor)))

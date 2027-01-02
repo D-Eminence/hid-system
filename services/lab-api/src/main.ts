@@ -7,8 +7,10 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import type { Express } from 'express';
 import { AppModule } from './app.module';
+import { answerBrokenBody, originDenied, refuseTooDeep } from './common/broken-requests';
 import { DomainProblem, ProblemDetailsFilter } from './common/problem';
 import { preventResponseCaching } from './common/response-security.middleware';
+import { sayWhyNotStarted } from './common/start-refusal';
 import { getEnvironment } from './config/environment';
 
 async function bootstrap(): Promise<void> {
@@ -48,7 +50,7 @@ async function bootstrap(): Promise<void> {
       callback: (error: Error | null, allow?: boolean) => void,
     ) => {
       if (!origin || allowedOrigins.has(origin)) callback(null, true);
-      else callback(new Error('Origin is not permitted'), false);
+      else callback(originDenied(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
@@ -65,6 +67,7 @@ async function bootstrap(): Promise<void> {
     exposedHeaders: ['etag', 'location', 'x-correlation-id', 'x-csrf-token'],
     maxAge: 600,
   });
+  app.use(answerBrokenBody, refuseTooDeep);
   app.useGlobalPipes(new ValidationPipe({
     whitelist: true,
     forbidNonWhitelisted: true,
@@ -94,4 +97,4 @@ Logger.log(
 );
 }
 
-void bootstrap();
+void bootstrap().catch(sayWhyNotStarted);

@@ -31,15 +31,32 @@ export class NinRegistrationController {
   @RequirePermissions('identity.registration.write')
   @AuditAction('identity.registration-capabilities.read')
   async capabilities(@Req() request: HidRequest) {
+    const [nin, withoutNinEnabled] = await Promise.all([this.ninCapability(request), this.withoutNinEnabled(request)]);
     return {
       // ID-0: `available` is false while the NIN service breaker is tripped
       // (or NIN checks are off), so the desk knows before it asks.
-      nin: await this.ninCapability(request),
+      nin,
       // ID-2 (0130, owner Q106): the desk may register a patient without a
-      // NIN; a phone (and address) is required except for a child.
-      withoutNin: { enabled: true, phoneRequiredUnlessChild: true, reasons: [...NO_NIN_REASONS] },
+      // NIN; a phone (and address) is required except for a child. Off where
+      // the database refuses the desk (0145: a sealed demo or QA facility).
+      withoutNin: { enabled: withoutNinEnabled, phoneRequiredUnlessChild: true, reasons: [...NO_NIN_REASONS] },
       newPatientRegistrationRequiresNin: false,
     };
+  }
+
+  /**
+   * False at a facility whose desk the database refuses. True without the
+   * service (the route then answers 503 itself) and when the seal cannot be
+   * read: the database still refuses, and a failed read must neither hide
+   * the desk's way to register nor fail the whole answer.
+   */
+  private async withoutNinEnabled(request: HidRequest): Promise<boolean> {
+    if (!this.withoutNin) return true;
+    try {
+      return await this.withoutNin.enabledAt(request.facilityId);
+    } catch {
+      return true;
+    }
   }
 
   private async ninCapability(request: HidRequest): Promise<{ enabled: boolean; state: string; available: boolean }> {
@@ -112,6 +129,24 @@ export class NinRegistrationController {
     requireIdempotencyKey(idempotencyKey);
     const context = requireRequestContext(request, input.purpose);
     return this.requireWithoutNin().review(caseId, 'reject', input, idempotencyKey, context);
+  }
+
+  /**
+   * An approver closes an undecided registration with a NIN (one they started
+   * too), with a written reason: no patient is made, and the NIN can be
+   * registered again. A registration without a NIN answers 409.
+   */
+  @Post('registration-cases/:caseId/close')
+  @RequirePermissions('identity.registration.approve')
+  @AuditAction('identity.registration-case.close.request')
+  close(
+    @Param('caseId', new ParseUUIDPipe({ version: '4' })) caseId: string,
+    @Body() input: ApproveRegistrationCaseDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Req() request: HidRequest,
+  ) {
+    requireIdempotencyKey(idempotencyKey);
+    return this.registrations.close(caseId, input, idempotencyKey, requireRequestContext(request, input.purpose));
   }
 
   /**

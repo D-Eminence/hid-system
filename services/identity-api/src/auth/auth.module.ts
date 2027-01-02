@@ -3,6 +3,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { AuthSessionAuditService } from './auth-session-audit.service';
 import { LocalAuthProvider } from './local-auth.provider';
+import { LoginAttemptsService } from './login-attempts.service';
 import { SecurityGuard } from './security.guard';
 import { TokenService } from './token.service';
 import { CurrentStaffContextService } from './current-staff-context.service';
@@ -29,7 +30,7 @@ import { SsoService } from './sso/sso.service';
   // SsoController's routes, and AuthController's POST /auth/sso/logout, exist
   // only while single sign-on is configured (SsoRouteGuard, ADR-070, 0127).
   controllers: [AuthController, OtpController, PatientSelfController, SsoController],
-  providers: [AuthService, AuthSessionAuditService, CurrentStaffContextService, CurrentPatientContextService, PatientSelfService, LocalAuthProvider, TokenService, SecurityGuard, WorkloadAuthService, OtpService, NotificationOtpClient, GoogleAuthenticationService,
+  providers: [AuthService, AuthSessionAuditService, CurrentStaffContextService, CurrentPatientContextService, PatientSelfService, LocalAuthProvider, LoginAttemptsService, TokenService, SecurityGuard, WorkloadAuthService, OtpService, NotificationOtpClient, GoogleAuthenticationService,
     PatientProfileCrypto, PatientContactReader, SsoProviderClient, SsoService, FacilitySelectionStartupCheck],
   // FacilitySelectionStartupCheck: with STAFF_FACILITY_SELECTION_MODE on,
   // Identity refuses to start while 0129's table or one of its grants is missing.

@@ -1,3 +1,4 @@
+import { StartRefused } from '../common/start-refusal';
 import { getEnvironment, resetEnvironmentForTests } from './environment';
 
 describe('Outreach production configuration', () => {
@@ -17,6 +18,22 @@ describe('Outreach production configuration', () => {
       OUTREACH_IDENTITY_WORKLOAD_TOKEN_FILE: '/var/run/secrets/outreach-identity-token',
     });
   }
+
+  it.each([
+    'OUTREACH_DATABASE_URL',
+    'IDENTITY_API_URL',
+  ])('names %s in production when its address cannot be read, without what it holds', (name) => {
+    for (const held of ['https://made-up:pa#ss/word@db.example:5432/hid', 'made-up.example']) {
+      production();
+      process.env[name] = held;
+      resetEnvironmentForTests();
+      let refusal: unknown;
+      try { getEnvironment(); } catch (error) { refusal = error; }
+      expect(refusal).toBeInstanceOf(StartRefused);
+      expect((refusal as Error).message).toContain(name.replace('OUTREACH_DATABASE_URL', 'DATABASE_URL'));
+      expect((refusal as Error).message).not.toMatch(/made-up|pa#ss/);
+    }
+  });
 
   it('accepts a mounted rotating JWT in production', () => {
     production(); delete process.env.OUTREACH_IDENTITY_INTERNAL_SERVICE_TOKEN; resetEnvironmentForTests();

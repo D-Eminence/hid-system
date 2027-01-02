@@ -1,7 +1,9 @@
 import type { Message, SQSClient } from '@aws-sdk/client-sqs';
+import * as telemetry from '@hid/server-telemetry';
 import { readConfig } from './config';
 import type { NotificationOrchestrator } from './novu.orchestrator';
 import type { NotificationRepository } from './repository';
+import { startupFailureCode } from './startup';
 import { NotificationWorker } from './worker';
 
 const event = {
@@ -65,6 +67,47 @@ describe('ordinary notification worker', () => {
     expect(sqs.send).not.toHaveBeenCalled();
   });
 
+  it('logs a patient lookup failure as hid.abnormality, and sends only a programming error to crash reporting', async () => {
+    const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+    const capture = jest.spyOn(telemetry, 'captureServerError').mockImplementation(() => undefined);
+    try {
+      const { worker, repository } = harness('accepted');
+      const lookup = repository.getPatientNotificationRecipient as jest.Mock;
+      lookup.mockRejectedValueOnce(Object.assign(new Error('relation "x" (ada@example.test)'), { code: '57P01', severity: 'FATAL' }));
+      await worker.process(message);
+      lookup.mockRejectedValueOnce(new Error('timeout exceeded when trying to connect'));
+      await worker.process(message);
+      expect(report.mock.calls).toEqual([['PATIENT_RECIPIENT_LOOKUP_FAILED', { sqlstate: '57P01' }],
+        ['PATIENT_RECIPIENT_LOOKUP_FAILED', { sqlstate: undefined }]]);
+      expect(capture).not.toHaveBeenCalled();
+      const defect = new TypeError("Cannot read properties of undefined (reading 'rows')");
+      lookup.mockRejectedValueOnce(defect);
+      await worker.process(message);
+      expect(capture.mock.calls).toEqual([[defect]]);
+      expect(JSON.stringify(report.mock.calls)).not.toContain('ada@');
+    } finally {
+      report.mockRestore();
+      capture.mockRestore();
+    }
+  });
+
+  it('tells a programming error from a database or network failure', () => {
+    expect(telemetry.isProgrammingError(new TypeError('x'))).toBe(true);
+    expect(telemetry.isProgrammingError(new ReferenceError('x'))).toBe(true);
+    expect(telemetry.isProgrammingError(new Error('x'))).toBe(false);
+    expect(telemetry.isProgrammingError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).toBe(false);
+    expect(telemetry.isProgrammingError('x')).toBe(false);
+  });
+
+  it('names a failed start by a fixed code: a configuration refusal or STARTUP_FAILED', () => {
+    expect(() => readConfig({ NODE_ENV: 'production', NOTIFICATION_WORKER_ENABLED: 'maybe' })).toThrow();
+    let refusal: unknown;
+    try { readConfig({ NODE_ENV: 'production', NOTIFICATION_WORKER_ENABLED: 'maybe' }); } catch (error) { refusal = error; }
+    expect(startupFailureCode(refusal)).toBe('INVALID_CONFIGURATION');
+    expect(startupFailureCode(new Error('connect ECONNREFUSED'))).toBe('STARTUP_FAILED');
+    expect(startupFailureCode('x')).toBe('STARTUP_FAILED');
+  });
+
   it('does not acknowledge an unknown outcome so inbox/SQS retry can converge', async () => {
     const { worker, repository, sqs } = harness('unknown');
     await worker.process(message);
@@ -89,4 +132,36 @@ describe('ordinary notification worker', () => {
       'claim-1', expect.objectContaining({ outcome: 'accepted' }));
   });
 
+  it.each([
+    ['its outcome could not be stored', 'complete', '57P01'],
+    ['its failure could not be stored', 'fail', '57P01'],
+    ['the queue refused the delete', 'delete', 'unknown'],
+  ])('keeps receiving after a message when %s, and leaves that one on the queue', async (_why, failing, code) => {
+    const { worker, repository, sqs } = harness(failing === 'fail' ? 'unknown' : 'accepted');
+    const lost = Object.assign(new Error('driver message for ada@example.test'), code === 'unknown' ? {} : { code, severity: 'FATAL' });
+    if (failing !== 'delete') (repository[failing as 'complete' | 'fail'] as jest.Mock).mockRejectedValueOnce(lost);
+    let receives = 0;
+    let deletes = 0;
+    (sqs.send as jest.Mock).mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DeleteMessageCommand') {
+        deletes += 1;
+        if (failing === 'delete' && deletes === 1) throw lost;
+        return {};
+      }
+      receives += 1;
+      if (receives === 3) worker.stop();
+      return { Messages: receives < 3 ? [message] : [] };
+    });
+    const written = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await expect(worker.run()).resolves.toBeUndefined();
+      expect(receives).toBe(3);
+      expect(deletes).toBe({ complete: 1, fail: 0, delete: 2 }[failing]);
+      expect(written.mock.calls.map(([line]) => { const { timestamp, ...rest } = JSON.parse(line as string) as { timestamp: string };
+        expect(Number.isNaN(Date.parse(timestamp))).toBe(false); return rest; }))
+        .toEqual([{ level: 'error', event: 'notification_worker.message_failed', code }]);
+    } finally {
+      written.mockRestore();
+    }
+  });
 });

@@ -6,6 +6,7 @@ import { WorkloadAuthService } from '../auth/workload-auth.service';
 import { getEnvironment } from '../config/environment';
 import { WebPushProvider, webPushServiceOf } from '../providers/web-push';
 import { DeliverAccountDeletionDto } from './dto/deliver-account-deletion.dto';
+import { DeliverDemoRequestDto } from './dto/deliver-demo-request.dto';
 import { DeliverEmergencyContactAlertDto } from './dto/deliver-emergency-contact-alert.dto';
 import { DeliverOtpDto, OtpPurpose, validateRecipient } from './dto/deliver-otp.dto';
 import { DeliverContactChangedDto, DeliverEmailChangeCodeDto, DeliverPasswordResetCodeDto, DeliverPasswordUpdatedDto,
@@ -269,6 +270,25 @@ export class NotificationController {
     const result = await this.notifications.deliverAccountDeletion({ recipient: input.recipient, kind: input.kind,
       ...(input.kind === 'scheduled' && input.scheduledFor ? { scheduledFor: new Date(input.scheduledFor) } : {}),
       idempotencyKey: idempotencyKey! }, input.plan);
+    return this.response(result);
+  }
+
+  /**
+   * A "Book a demo" or "Earn with Health ID" request (owner decision of 31
+   * December 2026): one email to the Health ID team's inbox, which is fixed in
+   * this service. The body names no recipient, so this route can write to
+   * nobody else.
+   */
+  @Post('demo-request') @HttpCode(202)
+  async demoRequest(@Body() input: DeliverDemoRequestDto, @Req() request: Request,
+    @Headers('idempotency-key') idempotencyKey: string | undefined) {
+    await this.auth.authenticate(request.header('x-hid-internal-caller'), request.header('x-hid-service-authorization'), request.header('x-hid-service-token'));
+    if (!idempotencyKey || !/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/.test(idempotencyKey)) {
+      throw new BadRequestException('A valid idempotency key is required');
+    }
+    const { plan, receivedAt, ...details } = input;
+    const result = await this.notifications.deliverDemoRequest({ ...details, receivedAt: new Date(receivedAt),
+      idempotencyKey }, plan);
     return this.response(result);
   }
 

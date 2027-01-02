@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { DataAccessContext } from '../common/request-context';
 import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
+import { CHART_READABLE_SQL, CHART_WRITABLE_SQL } from '../ehr/shared/chart-readable';
 import { DocumentService } from './document.service';
 
 const documentId = '123e4567-e89b-42d3-a456-426614174010';
@@ -58,6 +59,8 @@ function harness() {
   // Simulates a creator read inside the completing transaction that differs from the
   // first read, so the replay branch's own check is exercised on its own.
   let creatorInWriteTransaction: string | undefined;
+  // Whether the row policies still let this uploader write for the patient; without it they hide the document from a change.
+  let writable: boolean | 'unknown' = true;
 
   const rowFor = (sql: string, readOnly: boolean) => ({
     id: stored.id, patient_id: stored.patient_id, facility_id: stored.facility_id,
@@ -75,6 +78,7 @@ function harness() {
       issued.push({ sql, params, readOnly });
       if (/^\s*select set_config/.test(sql)) return { rows: [], rowCount: 1 };
       if (/from ehr\.documents_effective/.test(sql)) {
+        if (!writable && !readOnly) return { rows: [], rowCount: 0 };
         const [id, facility] = params;
         return id === stored.id && facility === stored.facility_id
           ? { rows: [rowFor(sql, readOnly)], rowCount: 1 }
@@ -85,12 +89,17 @@ function harness() {
         const bindsCreator = /\bcreated_by = \$6\b/.test(sql);
         const matches = id === stored.id && facility === stored.facility_id && stored.status === 'initiated'
           && (!bindsCreator || params[5] === stored.created_by);
-        if (!matches) return { rows: [], rowCount: 0 };
+        if (!matches || !writable) return { rows: [], rowCount: 0 };
         Object.assign(stored, {
           object_version_id: versionId, size_bytes: String(sizeBytes), sha256_hex: sha,
           status: 'uploaded', row_version: stored.row_version + 1,
         });
         return { rows: [rowFor(sql, readOnly)], rowCount: 1 };
+      }
+      if (sql === CHART_WRITABLE_SQL) {
+        expect(params).toEqual([patientId, facilityId]);
+        if (writable === 'unknown') throw new Error('synthetic: the question failed');
+        return { rows: [{ allowed: writable }], rowCount: 1 };
       }
       throw new Error(`Unexpected statement in DocumentService spec: ${sql}`);
     }),
@@ -114,6 +123,8 @@ function harness() {
   return {
     service, stored, issued, identity, audit, storage, updates, completionAudits,
     readCreatorInWriteTransactionAs: (accountId: string) => { creatorInWriteTransaction = accountId; },
+    endAccess: () => { writable = false; },
+    failTheQuestion: () => { writable = 'unknown'; },
   };
 }
 
@@ -166,6 +177,28 @@ describe('DocumentService.complete: only the uploader completes an upload', () =
     await expect(service.complete(documentId, uploader)).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it.each([false, true])('answers 403 and writes one denied row when the access ended after Identity\'s yes (a repeat: %s)', async (repeat) => {
+    const { service, stored, audit, storage, completionAudits, endAccess } = harness();
+    if (repeat) await service.complete(documentId, uploader);
+    else storage.inspect.mockImplementation(async () => { endAccess(); return { versionId: objectVersionId, sizeBytes: 1024, mediaType: 'application/pdf', sha256Hex }; });
+    if (repeat) endAccess();
+    const before = completionAudits().length;
+    const refusal = await service.complete(documentId, uploader).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ForbiddenException);
+    expect((refusal as ForbiddenException).message).toBe('Patient write access is not authorized');
+    expect(stored.status).toBe(repeat ? 'uploaded' : 'initiated');
+    expect(completionAudits()).toHaveLength(before);
+    expect(audit.record.mock.calls).toEqual([[expect.objectContaining({ action: 'ehr.document.upload.complete', outcome: 'denied',
+      patientId, resourceId: documentId, details: expect.objectContaining({ reason: 'row_policy' }) })]]);
+  });
+
+  it('keeps its own answer when the access can\'t be asked', async () => {
+    const { service, storage, audit, failTheQuestion } = harness();
+    storage.inspect.mockImplementation(async () => { failTheQuestion(); return { versionId: objectVersionId, sizeBytes: 2048, mediaType: 'application/pdf', sha256Hex }; });
+    await expect(service.complete(documentId, uploader)).rejects.toBeInstanceOf(ConflictException);
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
   it('binds the completing UPDATE to the caller as creator, facility and initiated status', async () => {
     const { service, updates } = harness();
     await service.complete(documentId, uploader);
@@ -201,6 +234,70 @@ describe('DocumentService.complete: only the uploader completes an upload', () =
     await expect(service.complete(documentId, uploader)).rejects.toBeInstanceOf(ConflictException);
     expect(updates()).toHaveLength(0);
     expect(stored.status).toBe('initiated');
+  });
+});
+
+describe('DocumentService.createUploadIntent: the access ended after Identity\'s yes', () => {
+  const input = { patientId, encounterId: documentId, fileName: 'synthetic.pdf', mediaType: 'application/pdf', sizeBytes: 1024, sha256Hex,
+    classification: 'clinical', retentionClass: 'clinical-record' } as never;
+  function intent(query: (sql: string) => Promise<{ rows: unknown[]; rowCount: number }>) {
+    const database = { query: async () => ({ rows: [{ enabled: true }], rowCount: 1 }),
+      withTransaction: jest.fn(async (_c: unknown, operation: (client: unknown) => unknown) => operation({ query: jest.fn(query) })) };
+    const audit = { record: jest.fn().mockResolvedValue(undefined), recordWithClient: jest.fn().mockResolvedValue(undefined) };
+    const storage = { bucket: () => 'synthetic-bucket', createUpload: jest.fn() };
+    const service = new DocumentService(database as never, { authorize: async () => ({ allowed: true }) } as never, audit as never, storage as never);
+    return { ask: () => service.createUploadIntent(input, 'synthetic-upload-0001', uploader).catch((error: unknown) => error), audit, storage };
+  }
+  const refusal = (message: string) => Object.assign(new Error(message), { code: '42501' });
+
+  it.each([
+    'new row violates row-level security policy for table "idempotency_keys"',
+    // The trigger that keeps every version asks for the membership and the account before the policies do.
+    'Active facility membership is required',
+    'Verified actor, membership, and correlation context are required',
+  ])('answers 403 with one denied row when the database refuses the new row, and signs no upload (%s)', async (message) => {
+    const { ask, audit, storage } = intent(async () => { throw refusal(message); });
+    const answer = await ask();
+    expect(answer).toBeInstanceOf(ForbiddenException);
+    expect((answer as ForbiddenException).message).toBe('Patient write access is not authorized');
+    expect(audit.record.mock.calls).toEqual([[expect.objectContaining({ action: 'ehr.document.upload-intent.create', outcome: 'denied',
+      patientId, resourceId: undefined, details: expect.objectContaining({ reason: 'row_policy' }) })]]);
+    expect(storage.createUpload).not.toHaveBeenCalled();
+  });
+
+  it('answers a repeat 403, not "Document not found", when the document it made is hidden by now', async () => {
+    const { ask } = intent(async (sql) => {
+      if (/for update/.test(sql)) {
+        const { createHash } = await import('node:crypto');
+        return { rows: [{ state: 'completed', result_resource_id: documentId, request_sha256: createHash('sha256').update(JSON.stringify({
+          patientId, encounterId: documentId, fileName: 'synthetic.pdf', mediaType: 'application/pdf', sizeBytes: 1024, sha256Hex,
+          classification: 'clinical', retentionClass: 'clinical-record' }), 'utf8').digest('hex') }], rowCount: 1 };
+      }
+      if (sql === CHART_WRITABLE_SQL) return { rows: [{ allowed: false }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    expect(await ask()).toBeInstanceOf(ForbiddenException);
+  });
+
+  it('keeps no upload whose key it could not finish: the key would refuse every repeat', async () => {
+    const answers = (writable: boolean) => async (sql: string) => {
+      if (sql === CHART_WRITABLE_SQL) return { rows: [{ allowed: writable }], rowCount: 1 };
+      if (/update ehr\.idempotency_keys/.test(sql)) return { rows: [], rowCount: 0 };
+      return { rows: [{ id: documentId, patient_id: patientId, storage_key: 'synthetic' }], rowCount: 1 };
+    };
+    for (const [writable, refused] of [[false, ForbiddenException], [true, ConflictException]] as const) {
+      const { ask, audit, storage } = intent(answers(writable));
+      expect(await ask()).toBeInstanceOf(refused);
+      expect(audit.recordWithClient).not.toHaveBeenCalled();
+      expect(storage.createUpload).not.toHaveBeenCalled();
+    }
+  });
+
+  it('leaves a missing database right as it is: that is a fault of ours, not a refusal', async () => {
+    const fault = refusal('permission denied for table idempotency_keys');
+    const { ask, audit } = intent(async () => { throw fault; });
+    expect(await ask()).toBe(fault);
+    expect(audit.record).not.toHaveBeenCalled();
   });
 });
 
@@ -402,7 +499,8 @@ describe('DocumentService: the document scanner', () => {
 
 describe('DocumentService: downstream uses the detected media type (owner decision D3)', () => {
   // A JPEG uploaded as image/png, scanned clean with detectedMediaType image/jpeg.
-  function cleanHarness(overrides: Record<string, unknown> = {}) {
+  function cleanHarness(overrides: Record<string, unknown> = {}, readable: boolean[] = [true]) {
+    let asked = 0;
     const row = {
       id: documentId, patient_id: patientId, facility_id: facilityId, created_by: uploaderAccountId,
       storage_bucket: 'synthetic-bucket', storage_key: 'clinical/objects/synthetic', object_version_id: objectVersionId,
@@ -413,6 +511,7 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     const issued: string[] = [];
     const client = { query: jest.fn(async (sql: string) => {
       issued.push(sql);
+      if (sql === CHART_READABLE_SQL) return { rows: [{ allowed: readable[Math.min(asked++, readable.length - 1)] }], rowCount: 1 };
       return /from ehr\.documents_effective/.test(sql) ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 };
     }) };
     const database = { withTransaction: jest.fn(async (_c: unknown, operation: (value: typeof client) => unknown) =>
@@ -421,7 +520,7 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     const audit = { record: jest.fn().mockResolvedValue(undefined), recordWithClient: jest.fn().mockResolvedValue(undefined) };
     const storage = { createDownload: jest.fn().mockResolvedValue({ url: 'https://s3.example/signed', expiresInSeconds: 60 }) };
     const service = new DocumentService(database as never, identity as never, audit as never, storage as never);
-    return { service, storage, issued, identity, audit };
+    return { service, storage, issued, identity, audit, database };
   }
 
   it('signs the download as the detected type, inline, under a name with its extension', async () => {
@@ -446,6 +545,21 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
       .toMatchObject({ mediaType: null, scanStatus: 'pending' });
   });
 
+  it('refuses a list whose access ended after Identity\'s yes, with one denied row, never an empty list', async () => {
+    const encounterId = '123e4567-e89b-42d3-a456-426614174099';
+    const refused = cleanHarness({}, [false]);
+    await expect(refused.service.list(patientId, encounterId, uploader)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(refused.database.withTransaction).toHaveBeenCalledTimes(2);
+    const rows = [...refused.audit.record.mock.calls, ...refused.audit.recordWithClient.mock.calls.map((call) => [call[1]])];
+    expect(rows.map(([row]) => [row.patientId, row.outcome, row.details.reason])).toEqual([[patientId, 'denied', 'row_policy']]);
+    // Asked after the list, both times: a list that lost its rows on the way is refused too.
+    expect(refused.issued.map((sql) => (sql === CHART_READABLE_SQL ? 'asked' : 'listed'))).toEqual(['listed', 'asked', 'listed', 'asked']);
+    // The patient replaced the grant: the second read, in a transaction of its own, answers.
+    const replaced = cleanHarness({}, [false, true]);
+    await expect(replaced.service.list(patientId, encounterId, uploader)).resolves.toBeDefined();
+    expect(replaced.audit.record.mock.calls.filter(([row]) => row.outcome === 'denied')).toEqual([]);
+  });
+
   it('lists from ehr.documents_effective, the detected type first', async () => {
     const { service, issued } = cleanHarness();
     await service.list(patientId, '123e4567-e89b-42d3-a456-426614174099', uploader);
@@ -466,7 +580,8 @@ describe('DocumentService: a source the OCR worker deleted after 7 days (migrati
       scan_status: 'clean', status, row_version: '4',
     };
     const client = { query: jest.fn(async (sql: string) =>
-      /from ehr\.documents_effective/.test(sql) ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 }) };
+      /from ehr\.documents_effective/.test(sql) ? { rows: [row], rowCount: 1 }
+        : sql === CHART_WRITABLE_SQL ? { rows: [{ allowed: true }], rowCount: 1 } : { rows: [], rowCount: 0 }) };
     const database = { withTransaction: jest.fn(async (_c: unknown, operation: (value: typeof client) => unknown) =>
       operation(client)) };
     const identity = { authorize: jest.fn().mockResolvedValue({ allowed: true }) };

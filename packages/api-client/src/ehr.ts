@@ -65,6 +65,20 @@ export type EhrLabHandoff =
   | { state: 'failed'; status: number; code: string }
   | { state: 'not_sent'; code: 'LAB_PERMISSION_ABSENT' | 'ORDER_ROUTED' };
 
+/** Where a lab request is in this facility's own laboratory (ORD-3). */
+export interface EhrLabOwnProgress {
+  status: 'not_received' | 'received' | 'sample_collected' | 'some_results_ready' | 'results_ready' | 'result_withdrawn' | 'unknown';
+  receivedAt: string | null;
+  collectedAt: string | null;
+  lastResultAt: string | null;
+  /** One of the request's results is being corrected; absent when it is not known. */
+  correctionPending?: boolean;
+  /** A test that the laboratory started for the request has no released result yet; absent when it is not known. */
+  resultPending?: boolean;
+  /** true when any result of the request was withdrawn, whatever `status` says; absent otherwise, and from an older service. */
+  withdrawn?: true;
+}
+
 /** A lab request as ehr-api answers it: the list, the read, a create and an update. */
 export interface EhrLabRequest {
   id: string;
@@ -92,6 +106,8 @@ export interface EhrLabRequest {
   rowVersion: string;
   createdAt: string;
   updatedAt: string;
+  /** The list's and the read's (not a create's or an update's). */
+  ownProgress?: EhrLabOwnProgress;
 }
 
 /** A lab request as a create answers it, with what became of sending it to Lab (both null when not active). */
@@ -361,6 +377,11 @@ export interface EhrOrderNotice {
   order: { type: string; id: string; routeId: string | null; encounterId: string | null; display: string | null };
   patient: { patientId: string; fullName: string; sex: string | null; dateOfBirth: string | null;
     healthIdLast4: string | null } | null;
+  /**
+   * ID-8b (Q9): the order is of a record merged into the kept record `patient` names. Show "From a merged record"
+   * beside the order. An answer without it (an ehr-api before ID-8b) reads false.
+   */
+  fromMergedRecord: boolean;
   accessEnded: boolean;
   message: string;
 }
@@ -898,6 +919,7 @@ function parseOrderNotice(payload: unknown): EhrOrderNotice {
     needsSeen: value.needsSeen, seenAt: noticeNullableText(value, 'seenAt'),
     order: { type: noticeText(order, 'type'), id: noticeText(order, 'id'),
       routeId: noticeNullableText(order, 'routeId'), encounterId, display },
-    patient, accessEnded: value.accessEnded, message: noticeText(value, 'message'),
+    patient, fromMergedRecord: value.fromMergedRecord === true && !value.accessEnded, accessEnded: value.accessEnded,
+    message: noticeText(value, 'message'),
   };
 }

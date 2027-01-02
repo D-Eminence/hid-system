@@ -193,6 +193,34 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // Admin dashboard counts (monitoring plan, owner 3 December 2026): booked as 0165, renumbered 0170 at merge with staging
+  // d4879bb9 and 0172 at merge with staging 26161b42 (after the Outreach health checks' 0170-0171), unsigned.
+  ['0172_admin_dashboard_counts.sql', '681dad2dfb2daf4367e58241541c88e833ce2713584751b1a9bc2a25b74a0a79'],
+  // SX-6 (own password and name), numbered 0171 in release J and renumbered 0173 (#258, 17-18 December 2026) after lane D
+  // 0165-0169, the Outreach health checks' 0170-0171 and #430's 0172, unsigned.
+  ['0173_own_password_and_name.sql', '7a514f8472f6200af42eedbe77120c59cd273db8d362c740c39e2904100d19a0'],
+  // ID-8a (merge requests and the review list), numbered 0172 in release J and renumbered 0174 (#258, 17-18 December 2026), unsigned.
+  ['0174_patient_merge_requests.sql', 'f412d878123421f296850777276a45ece28199580352936741a863f722f645a7'],
+  // ID-8b (a merge links two records), numbered 0173 in release J and renumbered 0175 (#258, 17-18 December 2026), unsigned.
+  ['0175_patient_merge_link.sql', '235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb'],
+  // CHW-1 (the community health worker role), numbered 0174 in release J and renumbered 0176 (#258, 17 December 2026), unsigned.
+  ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
+  // A second approver may register a NIN case under review as a new patient, unsigned.
+  ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
+  // An outreach group's volunteers join its campaigns by themselves, unsigned.
+  ['0178_outreach_volunteers_join_campaigns.sql', 'cf99858f5998cb7724d276f87c42bf9da6d90a3689fe33adc042e2209f92daf0'],
+  // An outreach organiser ends a volunteer's access, unsigned.
+  ['0179_outreach_team_member_removal.sql', 'af82693d66e5f02ff735bf8c177d365f5d564918251ea1aaaabaf5292922435a'],
+  // The age on an outreach registration can be corrected, unsigned.
+  ['0180_outreach_age_correction.sql', 'ff5661b6d3c608f1b4dbeb200964ded0ca1cbb1d54e6094002972103f61f13a2'],
+  // A Health ID for a person under 18 at an outreach, unsigned.
+  ['0181_outreach_health_id_under_18.sql', 'd03fdbdd24c4cf6bb64eb4b0106a592b42bf590ae622be6f5c5038ea8b10d24d'],
+  // Registration candidates, one function for both registration routes (needs 0177), unsigned.
+  ['0182_registration_candidates.sql', '7e15b8f4c05d9388733ffdf58c75ba2bbbf60832bd9ea62fda7595fd409809a5'],
+  // Outreach keeps the Idempotency-Key of every health-check save, unsigned.
+  ['0183_outreach_screening_save_keys.sql', 'e753df41128f7f19dc64dbed18a3e86bb96740cf423505403d318445bdb12646'],
+  // Outreach, small repairs in five functions (needs 0181), unsigned.
+  ['0184_outreach_registration_locks.sql', '3ce2230a8ec071d358c9d951708191896223348524a05963a68601e7be5bf6e4'],
   // Outreach "Recorded by" and the campaigns nobody attends (two of the clinical lead's three outreach extras), booked as
   // 0224 (provisional: renumbered to follow staging's last file at integration), unsigned.
   ['0224_outreach_recorded_by.sql', '7614accc77b18c0ca32627a881c4f30730556717afe05abbde8b5b9da3eb49bf'],

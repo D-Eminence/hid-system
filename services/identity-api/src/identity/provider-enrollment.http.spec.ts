@@ -199,7 +199,7 @@ describe('provider enrollment over HTTP', () => {
     expect(answer.status).toBe(200);
     expect(answer.headers['x-csrf-token']).toBe('csrf-token');
     expect(answer.body).toEqual({ activated: true, organizationId: 'organization-1', facilityId: 'facility-1',
-      accountId: 'account-1', actor: { subject: 'org-onboarding:account-1', kind: 'staff' },
+      accountId: 'account-1', signedIn: true, actor: { subject: 'org-onboarding:account-1', kind: 'staff' },
       expiresAt: '2030-01-01T00:00:00.000Z' });
     const cookies = answer.headers['set-cookie'] as unknown as string[];
     const named = (name: string) => cookies.find((cookie) => cookie.startsWith(`${name}=`));

@@ -272,6 +272,11 @@ describe('OCR quality summary', () => {
       [{ from: '2026-11-09', to: '2026-11-01' }],
       [{ from: '2026-01-01', to: '2026-12-31' }],
       [{ from: '2026-02-30', to: '2026-03-01' }],
+      [{ from: '2026-02-30', to: '2026-03-05' }],
+      [{ to: '9999-99-99' }],
+      [{ to: '2026-02-30' }],
+      [{ to: '9999-12-31' }],
+      [{ from: '0000-01-01', to: '0000-01-09' }],
     ])('refuses an invalid range %o with 400', async (range) => {
       const { controller } = harness();
       await expect(controller.summary(range, request(['platform.admin.access', 'platform.operations.read'])))

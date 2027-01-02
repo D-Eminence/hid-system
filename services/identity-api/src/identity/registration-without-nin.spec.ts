@@ -1,15 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as environment from '../config/environment';
 import { DomainProblem } from '../common/problem';
-import type { DataAccessContext } from '../common/request-context';
+import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { TEST_FIELD_KEY_B64 } from '../../test/collected-fields.fixtures';
 import { createContactLookupHmac } from './contact-lookup';
 import { RegisterWithoutNinDto } from './dto/register-without-nin.dto';
 import { NinRegistrationController } from './nin-registration.controller';
 import { NinRegistrationService } from './nin-registration.service';
 import {
-  NO_NIN_FACILITY_DAILY_ALERT, RegistrationWithoutNinService, WITHOUT_NIN_MESSAGES,
+  NO_NIN_FACILITY_DAILY_ALERT, REPEATED_REQUEST_CONSTRAINT, RegistrationWithoutNinService, WITHOUT_NIN_MESSAGES, WITHOUT_NIN_SEALED_SQL,
 } from './registration-without-nin.service';
 
 // 0130 (ID-2, owner Q106 of 18 November 2026). Fictional people and identifiers only.
@@ -154,6 +156,28 @@ describe('registration without a NIN (0130, ID-2)', () => {
       expect(statements.map((statement) => statement.values[13])).toEqual(['HID-QX1K2M', 'HID-QX2K2M']);
     });
 
+    it('answers a request sent twice at once as a repeated one', async () => {
+      const twice = () => databaseError('23505', 'duplicate', REPEATED_REQUEST_CONSTRAINT);
+      const { service, statements, audit } = setup([twice(), { ...created, replayed: true, facility_daily_count: null }]);
+      await expect(service.register(body(), 'desk-key-0000000001', context())).resolves.toMatchObject({
+        caseId, outcome: 'registered', replayed: true, patient: { patientId, hid: 'HID-QX1K2M' } });
+      // The same command under the same key and digest: it finds what the other one recorded.
+      const [first, again] = statements.map(({ values }) => values);
+      expect(statements).toHaveLength(2);
+      expect(again!.slice(0, 13)).toEqual(first!.slice(0, 13));
+      expect(audit.record).not.toHaveBeenCalled();
+      // Once: a conflict that stays is a fault.
+      const stays = setup([twice(), twice(), created]);
+      await expect(stays.service.register(body(), 'desk-key-0000000001', context())).rejects.toMatchObject({ code: '23505' });
+      expect(stays.statements).toHaveLength(2);
+    });
+
+    it('refuses the second of two different requests sent at once under one key', async () => {
+      const { service, audit } = setup([databaseError('23505', 'duplicate', REPEATED_REQUEST_CONSTRAINT), databaseError('P0001', 'IDEMPOTENCY_KEY_REUSED')]);
+      await expect(service.register(body(), 'desk-key-0000000001', context())).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+      expect(audit.record).toHaveBeenCalledTimes(1);
+    });
+
     it('refuses a stated Health ID the patient did not say they have, and audits it', async () => {
       const { service, statements, audit } = setup([]);
       await expect(service.register(body({ existingHealthId: 'HID-QX7K2M' }), 'no-nin-spec-key-0005', context()))
@@ -224,7 +248,29 @@ describe('registration without a NIN (0130, ID-2)', () => {
       expect((failure as DomainProblem).getStatus()).toBe(status);
       expect((failure as DomainProblem).code).toBe(code);
       expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-        action: 'identity.registration.without-nin.review', outcome: 'denied', resourceId: caseId }));
+        action: 'identity.registration.without-nin.review', outcome: 'denied', resourceId: caseId, details: { code } }));
+    });
+
+    it('puts the patient chosen on record with a refused link', async () => {
+      const { service, audit } = setup([databaseError('55000', 'PATIENT_NOT_A_REVIEW_CANDIDATE')]);
+      const chosen = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f';
+      await expect(service.review(caseId, 'link_existing', { expectedVersion: 1, reason: 'Checked the card at the desk', patientId: chosen },
+        'no-nin-review-key-03', context(approverAccount, ['identity.registration.approve']))).rejects.toMatchObject({ code: 'PATIENT_NOT_A_REVIEW_CANDIDATE' });
+      expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'identity.registration.without-nin.review',
+        outcome: 'denied', resourceId: caseId, details: { code: 'PATIENT_NOT_A_REVIEW_CANDIDATE', patientId: chosen } }));
+    });
+
+    // The database raises it as a conflict, which an image before 0182's release answers too (412), with the reason
+    // as the detail.
+    it('says that someone who matches is not listed yet (0182), where the conflict gives that as its reason', async () => {
+      const { service, audit } = setup([Object.assign(databaseError('55000', 'VERSION_CONFLICT'),
+        { detail: 'REGISTRATION_NEW_MATCH_FOUND' })]);
+      const failure = await service.review(caseId, 'create_new', { expectedVersion: 1, reason: 'Checked the card at the desk' },
+        'no-nin-review-key-03', context(approverAccount, ['identity.registration.approve'])).catch((error: unknown) => error);
+      expect((failure as DomainProblem).getStatus()).toBe(409);
+      expect((failure as DomainProblem).code).toBe('REGISTRATION_NEW_MATCH_FOUND');
+      expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'denied', resourceId: caseId,
+        details: { code: 'REGISTRATION_NEW_MATCH_FOUND' } }));
     });
   });
 
@@ -258,6 +304,75 @@ describe('registration without a NIN (0130, ID-2)', () => {
         purpose: 'healthcare-operations' } as never, 'no-nin-route-key-0003', request(['identity.registration.approve']));
       expect(registrations.approveNew).toHaveBeenCalled();
       expect(withoutNin.review).not.toHaveBeenCalled();
+    });
+  });
+
+  // 0145 refuses a sealed demo or QA facility's desk (NO_NIN_REGISTRATION_SEALED_FACILITY), so the desk is not offered it there.
+  describe('registration-capabilities: withoutNin.enabled', () => {
+    const offered = (enabled: boolean) => ({ enabled, phoneRequiredUnlessChild: true,
+      reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] });
+
+    /** The capabilities at this desk; `answer`: the seal read's row (none when undefined) or the error it raises. */
+    function capabilities(answer: Record<string, unknown> | Error | undefined) {
+      const query = jest.fn(async (_sql: string, _values: unknown[]) => {
+        if (answer instanceof Error) throw answer;
+        return { rows: answer ? [answer] : [], rowCount: answer ? 1 : 0 };
+      });
+      const service = new RegistrationWithoutNinService({ query } as never, {} as never, {} as never);
+      const routes = new NinRegistrationController({} as never, undefined, service);
+      return { query, answer: routes.capabilities({ facilityId, actor: context().actor } as HidRequest) };
+    }
+
+    it('is off at a facility whose desk the database refuses (a sealed demo or QA facility)', async () => {
+      const { query, answer } = capabilities({ sealed: true });
+      expect((await answer).withoutNin).toEqual(offered(false));
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
+    });
+
+    it('is on at a real facility', async () => {
+      expect((await capabilities({ sealed: false }).answer).withoutNin).toEqual(offered(true));
+    });
+
+    it.each([
+      ['the read fails', new Error('connection reset')],
+      ['the read answers no row', undefined],
+      ['the read answers no boolean', { sealed: null }],
+      ['the read answers a truthy non-boolean', { sealed: 'yes' }],
+    ])('stays on when %s: the database still decides, and the rest of the answer is unchanged', async (_case, answer) => {
+      const capabilitiesAnswer = await capabilities(answer).answer;
+      expect(capabilitiesAnswer.withoutNin).toEqual(offered(true));
+      expect(capabilitiesAnswer.newPatientRegistrationRequiresNin).toBe(false);
+    });
+
+    it('stays on without the service, whose routes answer 503 themselves', async () => {
+      const routes = new NinRegistrationController({} as never);
+      expect((await routes.capabilities({ facilityId } as HidRequest)).withoutNin).toEqual(offered(true));
+    });
+
+    it('reads both seals the database refuses, by the facility only', () => {
+      expect(WITHOUT_NIN_SEALED_SQL).toContain('identity.sealed_demo_facility($1::uuid)');
+      expect(WITHOUT_NIN_SEALED_SQL).toContain('identity.sealed_qa_facility($1::uuid)');
+      expect(WITHOUT_NIN_SEALED_SQL).not.toContain('$2');
+    });
+
+    it('runs, in the database suite, the capability read word for word', () => {
+      // desk-registration-without-nin.integration.sql runs this read as Identity's runtime role: true at the sealed
+      // demo facility and at a sealed QA facility, false at a real facility and for no facility. It must keep testing
+      // what the code sends.
+      const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+      const suite = readFileSync(
+        join(__dirname, '../../../ehr-api/test/database/desk-registration-without-nin.integration.sql'), 'utf8');
+      const read = /create function pg_temp\.desk_without_nin_sealed\([\s\S]*?as \$f\$([\s\S]*?)\$f\$/.exec(suite)?.[1]
+        ?? 'pg_temp.desk_without_nin_sealed is missing';
+      expect(words(read)).toBe(words(WITHOUT_NIN_SEALED_SQL));
+    });
+
+    it('tells a desk the database refuses in plain words', async () => {
+      const { service } = setup([databaseError('42501', 'NO_NIN_REGISTRATION_SEALED_FACILITY')]);
+      const failure = await service.register(body(), 'no-nin-spec-key-0008', context()).catch((error: unknown) => error);
+      expect((failure as DomainProblem).getResponse()).toBe("This facility can't register patients without a NIN.");
+      expect(WITHOUT_NIN_MESSAGES.sealed).toBe("This facility can't register patients without a NIN.");
     });
   });
 

@@ -1,6 +1,7 @@
 import { Controller, Get, Header, Query, Req } from '@nestjs/common';
 import { Transform, type TransformFnParams } from 'class-transformer';
-import { IsUUID, Matches } from 'class-validator';
+import { IsUUID } from 'class-validator';
+import { IsCalendarDay } from '../common/broken-requests';
 import { AuditAction } from '../common/decorators';
 import type { HidRequest } from '../common/request-context';
 import { IsOptionalButNotNull } from '../common/validation';
@@ -14,7 +15,7 @@ const trim = ({ value }: TransformFnParams): unknown => typeof value === 'string
 /** GET identity/appointment-call-list?day=YYYY-MM-DD[&clinicId][&clinicianMembershipId]. */
 export class AppointmentCallListQueryDto {
   @Transform(trim)
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'day must be a date (YYYY-MM-DD)' })
+  @IsCalendarDay({ message: 'day must be a date (YYYY-MM-DD)' })
   day!: string;
 
   @IsOptionalButNotNull()

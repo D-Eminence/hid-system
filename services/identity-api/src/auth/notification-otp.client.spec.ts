@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import * as telemetry from '@hid/server-telemetry';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -272,6 +273,19 @@ describe('NotificationOtpClient workload token in JWT mode', () => {
     expect(lines[1]).toContain('count=2');
     for (const line of lines) {
       for (const secret of [otp.recipient, otp.code, otp.challengeId, directory]) expect(line).not.toContain(secret);
+    }
+  });
+
+  it('logs a missing or expired agent token as NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE, by its code only', async () => {
+    const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+    try {
+      await client().deliver(otp);
+      expect(report.mock.calls).toEqual([['NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE']]);
+      await writeFile(join(directory, 'notification.jwt'), 'header.payload.signature-from-the-agent\n');
+      await client().deliver(otp);
+      expect(report).toHaveBeenCalledTimes(1);
+    } finally {
+      report.mockRestore();
     }
   });
 

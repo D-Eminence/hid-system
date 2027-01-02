@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { NotificationOtpClient, type OtpDeliveryOutcome } from '../auth/notification-otp.client';
-import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { consumeRateLimit } from '../auth/rate-limit';
 import { requireNoRecentRecoveryHold } from '../auth/recent-authentication';
 import { requestDigest } from '../common/idempotency';
@@ -17,8 +17,9 @@ import { acceptancePreCheckProblem, invitationResultProblem, staffCommandProblem
   unavailableFor, type StaffCommandScope } from './staff-invitation-problems';
 import { staffInvitationSite } from './staff-invitation-site';
 import { normalizeLicenceNumber } from './staff-licence';
-import { emailFacilityName, shownInviterName } from './staff-names';
+import { emailFacilityName, shownStaffInviterName } from './staff-names';
 import { StaffReauthenticationService } from './staff-reauthentication.service';
+import { staffRoleOfferedNow } from './staff-role-switch';
 
 const localInvitationKey = randomBytes(32);
 
@@ -180,6 +181,8 @@ export class StaffInvitationsService {
    */
   async create(context: DataAccessContext, request: HidRequest, input: CreateStaffInvitationDto, idempotencyKey: string) {
     this.requireSelfService(context.actor.facility, 'reviewed');
+    // CHW-1 (0176): a role held back by its setting is not invitable yet, whatever the facility.
+    if (!staffRoleOfferedNow(input.role)) throw staffRefusal('STAFF_INVITATION_ROLE_NOT_ALLOWED');
     await this.assertOpen('staff');
     const key = this.requireKey('staff');
     await this.reauthentication.confirm(context.actor, input.currentPassword, request);
@@ -319,7 +322,7 @@ export class StaffInvitationsService {
         invitationId: row.invitation_id,
         facilityName: row.facility_name,
         roleCode: row.role_code,
-        inviterName: shownInviterName(row.inviter_name),
+        inviterName: shownStaffInviterName(row.inviter_name),
         inviteeName: row.invitee_name,
         email: row.invitee_email,
         expiresAt: iso(row.expires_at),
@@ -339,7 +342,7 @@ export class StaffInvitationsService {
    * the person signs in on their role's host.
    */
   async accept(sessionToken: string | undefined, password: string, correlationId: string) {
-    assertPasswordLength(password);
+    assertNewPassword(password);
     const key = this.requireKey('public-accept');
     if (!sessionToken || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken)) throw staffRefusal('STAFF_INVITATION_SESSION_INVALID');
     const sessionHmac = this.hmac(key, 'session', sessionToken);
@@ -377,7 +380,7 @@ export class StaffInvitationsService {
     }
     if (!row || row.result !== 'ready') throw invitationResultProblem(row?.result, 'signed-in');
     return { invitationId: row.invitation_id, facilityId: row.facility_id, facilityName: row.facility_name,
-      roleCode: row.role_code, inviterName: shownInviterName(row.inviter_name), expiresAt: iso(row.expires_at) };
+      roleCode: row.role_code, inviterName: shownStaffInviterName(row.inviter_name), expiresAt: iso(row.expires_at) };
   }
 
   /**

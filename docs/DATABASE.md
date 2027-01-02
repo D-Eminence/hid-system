@@ -1143,6 +1143,10 @@ table read/write grant. Existing-patient authorization occurs over the Identity
 API before the Outreach transaction. The applied checksum is
 `65d30c48853c39188694ce95ed0c5cb489b37ec4b5d131eb955af0b43513d5f9`.
 
+Since `0183_outreach_screening_save_keys.sql`, `command_idempotency` can also hold one row for each save of a registration's
+health checks: the key, the digest, whose account and membership, which registration and when, and no value. outreach-api
+writes them from a later release on.
+
 # Governed platform administration persistence checkpoint
 
 Additive migration `0027_super_admin_foundation.sql` preserves the single

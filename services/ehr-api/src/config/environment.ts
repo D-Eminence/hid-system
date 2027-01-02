@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { StartRefused } from '../common/start-refusal';
 
 const emptyToUndefined = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -28,6 +29,7 @@ function validProxyCidr(value: string): boolean {
 }
 
 function databaseUrlOverridesTls(connectionString: string): boolean {
+  if (!URL.canParse(connectionString)) return false; // the setting's own check says so
   const url = new URL(connectionString);
   return ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation']
     .some((parameter) => url.searchParams.has(parameter));
@@ -275,7 +277,7 @@ const environmentSchema = z
         'EHR_WORKLOAD_JWKS_URL',
         'S3_ENDPOINT',
       ] as const) {
-        if (environment[key] && new URL(environment[key]).protocol !== 'https:') {
+        if (environment[key] && URL.canParse(environment[key]) && new URL(environment[key]).protocol !== 'https:') {
           context.addIssue({ code: 'custom', path: [key], message: `${key} must use HTTPS in production` });
         }
       }
@@ -293,7 +295,7 @@ export function getEnvironment(): Environment {
     const details = result.error.issues
       .map((issue) => `${issue.path.join('.') || 'environment'}: ${issue.message}`)
       .join('; ');
-    throw new Error(`Invalid server configuration: ${details}`);
+    throw new StartRefused(`Invalid server configuration: ${details}`);
   }
   cachedEnvironment = result.data;
   return result.data;
