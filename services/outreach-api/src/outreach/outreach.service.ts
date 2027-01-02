@@ -69,9 +69,10 @@ export interface ScreeningOffers {
   sensitiveTests: readonly SensitiveTestCode[];
 }
 
-/** 403 for anyone but a campaign's own admins (0111, ADR-045 option B). */
-function campaignAdminRequired(what: string): DomainProblem {
-  return new DomainProblem(403, 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED', `Only this Outreach campaign's admins can ${what}`);
+/** 403 for anyone but a campaign's own admins (0111, ADR-045 option B), and the hospital's administrator for members (0224). */
+function campaignAdminRequired(what: string, orHospital = false): DomainProblem {
+  return new DomainProblem(403, 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED',
+    `Only this Outreach campaign's admins${orHospital ? ' or the hospital\'s administrator' : ''} can ${what}`);
 }
 
 /** The database's own admin refusals (0111's trigger and member policy) as the same 403; anything else unchanged. */
@@ -646,7 +647,7 @@ export class OutreachService {
       // 0111 (ADR-045 option B): only this campaign's own admins add members, and only active staff at the facility.
       // Besides them the hospital's own administrator, who may add a clinician or nurse (0224).
       if (await this.campaignRole(client, id, context) !== 'admin') {
-        if (!await this.hospitalAdmin(client)) throw campaignAdminRequired('add members');
+        if (!await this.hospitalAdmin(client)) throw campaignAdminRequired('add members', !isOutreachTenant(context));
         return this.addCampaignClinician(client, id, input, context);
       }
       const person = (await client.query<{ campaign_role: string | null }>(`select campaign_role
@@ -694,26 +695,31 @@ export class OutreachService {
       if ((error as { code?: string } | null)?.code === '23505') {
         throw new DomainProblem(409, 'OUTREACH_CAMPAIGN_MEMBER_EXISTS', 'The staff member is already in this Outreach campaign');
       }
-      if (message === 'OUTREACH_HOSPITAL_ADMIN_REQUIRED') throw campaignAdminRequired('add members');
+      if (message === 'OUTREACH_HOSPITAL_ADMIN_REQUIRED') throw campaignAdminRequired('add members', true);
       throw error;
     }
   }
 
-  /** The campaign's own history and the audit row; `addedAs` only where it was not one of the campaign's admins. */
+  /** The campaign's own history and the audit row; `addedAs` only where it was not one of the campaign's admins: the audit row says who then. */
   private async recordMemberAdded(client: PoolClient, id: string, input: AddCampaignMemberDto, context: DataAccessContext,
     addedAs?: 'hospital_admin'): Promise<void> {
+    const details = { membershipId: input.membershipId, role: input.role, ...(addedAs ? { addedAs } : {}) };
     await client.query(`insert into outreach.campaign_events
       (campaign_id,facility_id,event_type,actor_account_id,actor_membership_id,details,correlation_id)
       values ($1,$2,'campaign_member_added',$3,$4,$5::jsonb,$6)`,
-      [id, context.facilityId, context.actor.accountId, context.membershipId,
-        JSON.stringify({ membershipId: input.membershipId, role: input.role, ...(addedAs ? { addedAs } : {}) }), context.correlationId]);
-    await this.audit.recordWithClient(client, context, 'outreach.campaign.member-added', id);
+      [id, context.facilityId, context.actor.accountId, context.membershipId, JSON.stringify(details), context.correlationId]);
+    await this.audit.recordWithClient(client, context, 'outreach.campaign.member-added', id, undefined, addedAs ? details : undefined);
   }
 
-  /** Whether the session administers the hospital it works at (0224); false on a database without that function. */
+  /**
+   * Whether the session administers the hospital it works at (0224); false on a database without these functions, or
+   * where this API may not call them (an older grants file applied after them), so the staff list is read as before.
+   */
   private async hospitalAdmin(client: PoolClient): Promise<boolean> {
     const there = await client.query<{ there: boolean }>(
-      `select to_regprocedure('outreach.session_is_hospital_admin()') is not null as there`);
+      `select bool_and(coalesce(has_function_privilege(to_regprocedure(signature), 'EXECUTE'), false)) as there
+         from unnest(array['outreach.session_is_hospital_admin()', 'outreach.campaign_clinicians(uuid,uuid)',
+           'outreach.add_campaign_clinician(uuid,uuid,text)']) signature`);
     if (!there.rows[0]?.there) return false;
     return (await client.query<{ may: boolean }>('select outreach.session_is_hospital_admin() as may')).rows[0]?.may === true;
   }
@@ -760,10 +766,10 @@ export class OutreachService {
       const yourRole = people.find((person) => person.membershipId === context.membershipId)?.campaignRole ?? null;
       if (yourRole === 'admin') return { yourRole, mayAdd: 'staff', people };
       if (!await this.hospitalAdmin(client)) return { yourRole, mayAdd: null, people };
-      const listed = await client.query<{ membership_id: string; display_name: string; campaign_role: CampaignRole | null }>(
-        'select membership_id, display_name, campaign_role from outreach.campaign_clinicians($1)', [id]);
+      const listed = await client.query<{ membership_id: string; display_name: string; campaign_role: CampaignRole | null;
+        sees_follow_ups: boolean }>('select membership_id, display_name, campaign_role, sees_follow_ups from outreach.campaign_clinicians($1)', [id]);
       return { yourRole, mayAdd: 'clinicians', people: listed.rows.map((row) => ({ membershipId: row.membership_id,
-        name: row.display_name, campaignRole: row.campaign_role })) };
+        name: row.display_name, campaignRole: row.campaign_role, seesFollowUps: row.sees_follow_ups })) };
     }, { readOnly: true });
   }
 

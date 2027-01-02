@@ -248,7 +248,8 @@ describe('OutreachService campaign admins', () => {
     const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [{ role: 'health_worker' }] })
       .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: false }] });
     await expect(service(query).addCampaignMember(ids.campaign, { membershipId: other, role: 'enumerator' }, context))
-      .rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED' });
+      .rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED',
+        message: 'Only this Outreach campaign\'s admins or the hospital\'s administrator can add members' });
     expect(query).toHaveBeenCalledTimes(4);
   });
 
@@ -269,7 +270,9 @@ describe('OutreachService campaign admins', () => {
       const event = query.mock.calls[6] as [string, unknown[]];
       expect(event[0]).toContain("'campaign_member_added'");
       expect(JSON.parse(String(event[1][4]))).toEqual({ membershipId: other, role: 'health_worker', addedAs: 'hospital_admin' });
-      expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'outreach.campaign.member-added', ids.campaign);
+      // The audit row says it too: this addition came from outside the campaign.
+      expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context, 'outreach.campaign.member-added', ids.campaign, undefined,
+        { membershipId: other, role: 'health_worker', addedAs: 'hospital_admin' }]]);
     });
 
     it('makes nobody the campaign\'s admin', async () => {
@@ -294,12 +297,28 @@ describe('OutreachService campaign admins', () => {
       await expect(add(asAdministrator().mockRejectedValueOnce(busy))).rejects.toBe(busy);
     });
 
+    it('is asked only where this API may call all three functions: without them, or without the right to, the list and the refusal are as before', async () => {
+      const list = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ there: false }] });
+      await expect(service(list).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: null, mayAdd: null, people: [] });
+      const asked = String(list.mock.calls[2]?.[0]);
+      expect(asked).toContain("has_function_privilege(to_regprocedure(signature), 'EXECUTE')");
+      for (const signature of ['session_is_hospital_admin()', 'campaign_clinicians(uuid,uuid)', 'add_campaign_clinician(uuid,uuid,text)']) expect(asked).toContain(`'outreach.${signature}'`);
+      const adding = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ there: false }] });
+      await expect(add(adding)).rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED' });
+      expect([list, adding].map((query) => query.mock.calls.length)).toEqual([3, 3]);
+    });
+
     it('sees who is in the campaign and whom they could add', async () => {
       const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: true }] })
-        .mockResolvedValueOnce({ rows: [{ membership_id: other, display_name: 'Bayo Nurse', campaign_role: null }] });
-      await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: null,
-        mayAdd: 'clinicians', people: [{ membershipId: other, name: 'Bayo Nurse', campaignRole: null }] });
+        .mockResolvedValueOnce({ rows: [
+          { membership_id: 'left', display_name: 'Chidi Left', campaign_role: 'enumerator', sees_follow_ups: false },
+          { membership_id: other, display_name: 'Bayo Nurse', campaign_role: null, sees_follow_ups: true }] });
+      await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: null, mayAdd: 'clinicians', people: [
+        { membershipId: 'left', name: 'Chidi Left', campaignRole: 'enumerator', seesFollowUps: false },
+        { membershipId: other, name: 'Bayo Nurse', campaignRole: null, seesFollowUps: true }] });
       expect(query.mock.calls[4]?.[0]).toContain('outreach.campaign_clinicians($1)');
     });
 
@@ -333,7 +352,7 @@ describe('OutreachService campaign admins', () => {
       .mockResolvedValueOnce({ rows: [] });
     await expect(service(query).addCampaignMember(ids.campaign, { membershipId: other, role: 'enumerator' }, context))
       .resolves.toMatchObject({ membershipId: other, role: 'enumerator' });
-    expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'outreach.campaign.member-added', ids.campaign);
+    expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context, 'outreach.campaign.member-added', ids.campaign, undefined, undefined]]);
   });
 
   it('answers the member policy\'s refusal as the same 403', async () => {

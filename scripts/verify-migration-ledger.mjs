@@ -223,7 +223,7 @@ const acceptedMigrations = new Map([
   ['0184_outreach_registration_locks.sql', '3ce2230a8ec071d358c9d951708191896223348524a05963a68601e7be5bf6e4'],
   // Outreach "Recorded by" and the campaigns nobody attends (two of the clinical lead's three outreach extras), booked as
   // 0224 (provisional: renumbered to follow staging's last file at integration), unsigned.
-  ['0224_outreach_recorded_by.sql', 'fd2403606a2436a764005e6f8a215040ba3fb35ca297f17340fe9b37d4a5e659'],
+  ['0224_outreach_recorded_by.sql', '79a57fb9648678222cb92d4b2165a2c94c8a1110cce67de2a9337668da48340a'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

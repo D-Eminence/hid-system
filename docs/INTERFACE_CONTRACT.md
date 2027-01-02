@@ -4498,7 +4498,8 @@ draft (section 42), checked between steps 3 and 4.
 Decision (relayed in chat, 2026-11-11, ADR-045 option B): any staff member
 allowed to write campaigns (`outreach.campaign.write`) may create one and
 becomes its admin. Only that campaign's own admins can open or close it and
-add members. Identity authorizes `outreach.campaign.write` from this release
+add members; since 0224 a hospital's own administrator may add a clinician or
+nurse to it too (below). Identity authorizes `outreach.campaign.write` from this release
 on. Before, it refused it, because any holder could add themselves to any
 campaign, read its linked registrations, or close it.
 
@@ -4536,13 +4537,18 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   are: see §48.9.
 
 **staff**
-- Answers `{ yourRole, mayAdd, people: [{ membershipId, name, campaignRole }] }`:
+- Answers `{ yourRole, mayAdd, people: [{ membershipId, name, campaignRole,
+  seesFollowUps? }] }`:
   - to a member of the campaign, its members by name;
   - to its admins, also every active staff membership at the facility that
     could be added (`campaignRole` null);
   - to the hospital's own administrator, a member or not (0224), its members
     by name and the clinicians and nurses there who could be added
-    (`campaignRole` null), whoever else works there left out.
+    (`campaignRole` null), whoever else works there left out, at most 1000
+    people. Each of these also has `seesFollowUps`: whether that person may read
+    sensitive results there today. A member who has left is still listed, with
+    `false`. A campaign where no member has `true` has nobody who sees its
+    follow-ups.
 - `mayAdd` says whom the caller may add: `staff` (the campaign's admins: any
   active staff member, in any role), `clinicians` (the hospital's
   administrator: the clinicians and nurses listed, as `health_worker` or
@@ -4567,16 +4573,19 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
     clinic, for direct care. Not `org_admin_awaiting_review` (nobody has
     checked that place yet), and nobody at an outreach group, where the
     organiser and Health ID support do this;
-  - whom: an active clinician or nurse there who may read sensitive results,
-    themself too if they are one. Anyone else answers 422
-    `OUTREACH_STAFF_NOT_CLINICAL`;
+  - whom: an active clinician or nurse there who may read sensitive results.
+    Anyone else answers 422 `OUTREACH_STAFF_NOT_CLINICAL`. An administrator who
+    is a clinician or nurse there may add themself;
+  - whoever is added sees that campaign's people and sensitive results from
+    then on, as every clinician or nurse in it does. An administrator who is
+    neither sees no result through any of this;
   - as `health_worker` or `enumerator`. `admin` answers 403
     `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`: who runs the campaign stays its
     admins' choice;
   - to any campaign of that hospital, a closed one too: its follow-ups still
     wait;
-  - the campaign's history says it was the hospital's administrator
-    (`addedAs: "hospital_admin"` in the event's details).
+  - the campaign's history and the audit row say who was added, in which role,
+    and that it was the hospital's administrator (`addedAs: "hospital_admin"`).
 - Any other caller who is not one of the campaign's admins gets 403
   `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`.
 - Someone who is not an active staff member at the facility gets 422
@@ -4818,7 +4827,9 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
   policies, so it also needs a direct-care session holding
   `outreach.campaign.read`; the campaigns update policy needs one already.
 - Restrictive policies on `outreach.campaign_members`:
-  - only a campaign's admins insert or delete its members;
+  - only a campaign's admins insert or delete its members (0224's
+    `outreach.add_campaign_clinician` inserts one for the hospital's
+    administrator, inside 0115's support run);
   - the creator may seed themself as the first admin of a campaign with no
     member yet.
 - `outreach.campaign_staff(uuid)` answers the staff list above. It is

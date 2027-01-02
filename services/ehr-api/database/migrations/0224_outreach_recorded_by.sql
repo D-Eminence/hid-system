@@ -58,17 +58,22 @@
 --    holds the role admin or org_admin there itself, and the facility is no
 --    outreach group. org_admin_awaiting_review is not enough: nobody has
 --    checked that place yet.
--- 4. outreach.campaign_clinicians(campaign): to such an administrator, who is
---    in a campaign of that hospital, by name and campaign role, and with no
---    role the clinicians and nurses there who could be added: active, with the
---    role clinician or nurse, and allowed to read sensitive results there.
---    Anyone else gets no row. At most 1000 rows, as 0111's campaign_staff.
+-- 4. outreach.campaign_clinicians(campaign, membership): to such an
+--    administrator, who is in a campaign of that hospital, by name and campaign
+--    role, and with no role the clinicians and nurses there who could be added:
+--    active, with the role clinician or nurse, and allowed to read sensitive
+--    results there. Each row says whether that person can see the campaign's
+--    follow-ups now or once added (sees_follow_ups): a member who has left is
+--    still a member, and sees none. Anyone else gets no row. At most 1000 rows,
+--    as 0111's campaign_staff; with a membership, that one alone, so the 1000
+--    keep nobody from being added by 5.
 -- 5. outreach.add_campaign_clinician(campaign, membership, role): adds one of
 --    those to the campaign, closed ones too (their follow-ups still wait), as
 --    health_worker or enumerator, never as the campaign's admin. The row names
---    the administrator as the one who added. An administrator who is a
---    clinician or nurse there may add themself. It makes nobody able to read
---    more than their own role already lets them read in their own campaigns.
+--    the administrator as the one who added. Whoever is added then sees that
+--    campaign's people and sensitive results, as every clinician or nurse in it
+--    does. That holds for an administrator who is a clinician or nurse there
+--    too: they may add themself. One who is neither sees no result by any of it.
 -- All five: SECURITY DEFINER, search_path pg_catalog, pg_temp, owned by
 -- outreach.campaigns' owner as outreach.campaign_staff is, EXECUTE to
 -- hid_outreach_runtime only (here, and the same block appended to
@@ -108,7 +113,9 @@
 -- role rows its precondition reads. BACKWARD COMPATIBLE: nothing before this
 -- release calls any of them, and an outreach-api that does goes on without
 -- them where they are missing (names null, no campaigns answered, and only a
--- campaign's own admins add members, as before).
+-- campaign's own admins add members, as before). It asks the same of 3 to 5
+-- where it may not call them, so an older grants file applied after this one
+-- leaves the staff list as it was.
 -- No lock is taken: creating a function waits for no table.
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): drop the
@@ -146,7 +153,7 @@ begin
   -- b. Not applied yet.
   there := (select count(*) from unnest(array['outreach.sensitive_test_people(uuid)',
     'outreach.sensitive_follow_ups_unattended()', 'outreach.session_is_hospital_admin()',
-    'outreach.campaign_clinicians(uuid)', 'outreach.add_campaign_clinician(uuid,uuid,text)']) made(signature)
+    'outreach.campaign_clinicians(uuid,uuid)', 'outreach.add_campaign_clinician(uuid,uuid,text)']) made(signature)
     where to_regprocedure(made.signature) is not null);
   if there = 5 then
     raise exception using errcode = '55000', message = '0224: already applied';
@@ -316,14 +323,18 @@ comment on function outreach.session_is_hospital_admin() is
   '0224: whether the session''s membership administers the hospital or clinic it works at: the role admin or org_admin there (not org_admin_awaiting_review), outreach.campaign.write for direct care, and a facility that is no outreach group.';
 
 -- 4. Who is in a campaign, and the clinicians and nurses who could be added, to the hospital's administrator.
-create function outreach.campaign_clinicians(requested_campaign_id uuid)
-returns table (membership_id uuid, display_name text, campaign_role text)
+create function outreach.campaign_clinicians(requested_campaign_id uuid, requested_membership_id uuid default null)
+returns table (membership_id uuid, display_name text, campaign_role text, sees_follow_ups boolean)
 language sql stable security definer
 set search_path = pg_catalog, pg_temp
 as $$
-  select membership.id, staff.full_name, member.role
+  -- Somebody listed with no role yet is listed because they may read sensitive results: that is asked below.
+  select membership.id, staff.full_name, member.role,
+         member.id is null or auth.membership_has_permission(account_row.subject, membership.id, membership.facility_id,
+                                                             'outreach.sensitive-test.read')
     from outreach.campaigns campaign
     join identity.staff_facility_memberships membership on membership.facility_id = campaign.facility_id
+     and (requested_membership_id is null or membership.id = requested_membership_id)
     join identity.staff staff on staff.id = membership.staff_id and staff.account_id = membership.account_id
     join auth.accounts account_row on account_row.id = membership.account_id
     left join outreach.campaign_members member
@@ -344,8 +355,8 @@ as $$
    limit 1000
 $$;
 
-comment on function outreach.campaign_clinicians(uuid) is
-  '0224: to the administrator of the hospital the session works at (outreach.session_is_hospital_admin), who is in one of its campaigns, by name and campaign role, and with no role the active clinicians and nurses there who may read sensitive results and could be added. Anyone else gets no row. At most 1000 rows. No registration, no count, no test.';
+comment on function outreach.campaign_clinicians(uuid, uuid) is
+  '0224: to the administrator of the hospital the session works at (outreach.session_is_hospital_admin), who is in one of its campaigns, by name and campaign role, and with no role the active clinicians and nurses there who may read sensitive results and could be added; with a membership, that one alone. sees_follow_ups: whether that person may read sensitive results there today. Anyone else gets no row. At most 1000 rows. No registration, no count, no test.';
 
 -- 5. That administrator adds one of them.
 create function outreach.add_campaign_clinician(requested_campaign_id uuid, requested_membership_id uuid,
@@ -359,7 +370,8 @@ declare
   person record;
   added uuid;
 begin
-  if not outreach.session_is_hospital_admin() then
+  -- Not true is no, and so is not known (a session without a purpose).
+  if outreach.session_is_hospital_admin() is not true then
     raise exception using errcode = '42501', message = 'OUTREACH_HOSPITAL_ADMIN_REQUIRED';
   end if;
   if requested_role is null or requested_role not in ('enumerator', 'health_worker') then
@@ -370,7 +382,7 @@ begin
     raise exception using errcode = 'P0002', message = 'OUTREACH_CAMPAIGN_NOT_FOUND';
   end if;
   select listed.campaign_role into person
-    from outreach.campaign_clinicians(requested_campaign_id) listed
+    from outreach.campaign_clinicians(requested_campaign_id, requested_membership_id) listed
    where listed.membership_id = requested_membership_id;
   if not found then
     raise exception using errcode = '23514', message = 'OUTREACH_STAFF_NOT_CLINICAL';
@@ -403,7 +415,7 @@ begin
     execute format('alter function outreach.sensitive_test_people(uuid) owner to %I', outreach_owner);
     execute format('alter function outreach.sensitive_follow_ups_unattended() owner to %I', outreach_owner);
     execute format('alter function outreach.session_is_hospital_admin() owner to %I', outreach_owner);
-    execute format('alter function outreach.campaign_clinicians(uuid) owner to %I', outreach_owner);
+    execute format('alter function outreach.campaign_clinicians(uuid, uuid) owner to %I', outreach_owner);
     execute format('alter function outreach.add_campaign_clinician(uuid, uuid, text) owner to %I', outreach_owner);
   end if;
 end
@@ -411,13 +423,13 @@ $own0224$;
 
 -- Grants (here and in runtime-grants.sql).
 revoke all on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended(),
-  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid),
+  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid, uuid),
   outreach.add_campaign_clinician(uuid, uuid, text) from public;
 do $grant0224$
 begin
   if exists (select 1 from pg_roles where rolname = 'hid_outreach_runtime') then
     grant execute on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended(),
-      outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid),
+      outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid, uuid),
       outreach.add_campaign_clinician(uuid, uuid, text)
       to hid_outreach_runtime;
   end if;
@@ -435,7 +447,7 @@ begin
       ('outreach.sensitive_test_people(uuid)', 's', 'sql', 'TABLE(membership_id uuid, display_name text)'),
       ('outreach.sensitive_follow_ups_unattended()', 'v', 'plpgsql', 'TABLE(campaign_id uuid, campaign_name text)'),
       ('outreach.session_is_hospital_admin()', 's', 'sql', 'boolean'),
-      ('outreach.campaign_clinicians(uuid)', 's', 'sql', 'TABLE(membership_id uuid, display_name text, campaign_role text)'),
+      ('outreach.campaign_clinicians(uuid,uuid)', 's', 'sql', 'TABLE(membership_id uuid, display_name text, campaign_role text, sees_follow_ups boolean)'),
       ('outreach.add_campaign_clinician(uuid,uuid,text)', 'v', 'plpgsql', 'uuid'))
       made(signature, volatility, language_name, result)
    where not exists (
@@ -454,7 +466,7 @@ begin
          where proc.oid in ('outreach.sensitive_test_people(uuid)'::regprocedure,
                             'outreach.sensitive_follow_ups_unattended()'::regprocedure,
                             'outreach.session_is_hospital_admin()'::regprocedure,
-                            'outreach.campaign_clinicians(uuid)'::regprocedure,
+                            'outreach.campaign_clinicians(uuid,uuid)'::regprocedure,
                             'outreach.add_campaign_clinician(uuid,uuid,text)'::regprocedure)
            and acl.grantee <> proc.proowner
            and (acl.grantee = 0 or pg_get_userbyid(acl.grantee) <> 'hid_outreach_runtime' or acl.privilege_type <> 'EXECUTE')
@@ -465,7 +477,7 @@ begin
            and proc.oid in ('outreach.sensitive_test_people(uuid)'::regprocedure,
                             'outreach.sensitive_follow_ups_unattended()'::regprocedure,
                             'outreach.session_is_hospital_admin()'::regprocedure,
-                            'outreach.campaign_clinicians(uuid)'::regprocedure,
+                            'outreach.campaign_clinicians(uuid,uuid)'::regprocedure,
                             'outreach.add_campaign_clinician(uuid,uuid,text)'::regprocedure)
            and not has_function_privilege(role_row.oid, proc.oid, 'EXECUTE')) granted;
   end if;

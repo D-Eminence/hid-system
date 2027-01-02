@@ -2468,9 +2468,9 @@ revoke all on function identity.patient_record_ids(uuid),
 -- in a campaign and which clinician or nurse could be added, and add one. Each
 -- checks the caller itself, and no other runtime may call any of them.
 grant execute on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended(),
-  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid),
+  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid, uuid),
   outreach.add_campaign_clinician(uuid, uuid, text)
   to hid_outreach_runtime;
 revoke all on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended(),
-  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid),
+  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid, uuid),
   outreach.add_campaign_clinician(uuid, uuid, text) from public;

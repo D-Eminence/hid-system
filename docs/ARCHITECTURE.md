@@ -568,8 +568,9 @@ the DPO's approval of recording sensitive results "under those safeguards"
   search does the same. So that a hospital can act on it when a campaign's own
   admins are among those who left, its administrator (`admin` or `org_admin`
   there, never at an outreach group) may add a clinician or nurse who works
-  there to any of its campaigns, themself too if they are one, but makes
-  nobody its admin and reads no result by it
+  there to any of its campaigns, but makes nobody its admin. Whoever is added
+  sees that campaign's results, as every clinician or nurse in it does: an
+  administrator who is one may add themself, one who isn't sees no result by it
   (`outreach.session_is_hospital_admin()`, `outreach.campaign_clinicians()`,
   `outreach.add_campaign_clinician()`; INTERFACE_CONTRACT §40). The policy that
   keeps adding members to a campaign's admins (0111) stays as it is: the last
