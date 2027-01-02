@@ -1478,11 +1478,11 @@ $$;
 -- Outreach "Recorded by" (0224), once 0224 is applied: exactly the grants 0224
 -- and its block of runtime-grants.sql give. The bootstrap revokes every runtime
 -- grant in schema outreach before it applies a file, so a grants file without
--- that block run after 0224 would take the two functions away from the Outreach
--- runtime; outreach-api goes on without them, with no name beside a result and
--- no unattended campaign named, and nobody would be told. Here that bootstrap
--- fails instead. Before 0224 nothing is asked, and a database with only one of
--- the two fails.
+-- that block run after 0224 would take the five functions away from the Outreach
+-- runtime; outreach-api goes on without them, with no name beside a result, no
+-- unattended campaign named and no hospital administrator who may add to one,
+-- and nobody would be told. Here that bootstrap fails instead. Before 0224
+-- nothing is asked, and a database with only some of the five fails.
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',

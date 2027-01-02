@@ -565,7 +565,17 @@ the DPO's approval of recording sensitive results "under those safeguards"
   campaign to its members are restrictive and hold for the tables' owner too,
   so that function reads, once, inside 0115's retention run, which both
   already admit and which only the owner's functions can open; 0116's support
-  search does the same. 0224 adds no policy, table, code or role. Neither read
+  search does the same. So that a hospital can act on it when a campaign's own
+  admins are among those who left, its administrator (`admin` or `org_admin`
+  there, never at an outreach group) may add a clinician or nurse who works
+  there to any of its campaigns, themself too if they are one, but makes
+  nobody its admin and reads no result by it
+  (`outreach.session_is_hospital_admin()`, `outreach.campaign_clinicians()`,
+  `outreach.add_campaign_clinician()`; INTERFACE_CONTRACT §40). The policy that
+  keeps adding members to a campaign's admins (0111) stays as it is: the last
+  of the three asks everything first and then adds its one row inside 0115's
+  support run, which that policy already admits. 0224 adds no policy, table,
+  code or role. Neither read
   can stop a save: outreach-api asks only after the save or the read has
   committed, in a transaction of its own, for 2 seconds at most, and on any
   failure (a database without 0224 included) answers without: a null name, or

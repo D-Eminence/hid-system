@@ -5754,7 +5754,8 @@ Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollow
 
 #### 48.8.2. Recorded by, and campaigns nobody attends (0224)
 
-Migration 0224 (`0224_outreach_recorded_by.sql`, a provisional number) adds two functions and nothing else. Neither
+Migration 0224 (`0224_outreach_recorded_by.sql`, a provisional number) adds five functions and nothing else: two for the
+answers below, and three for the hospital's administrator who adds a clinician or nurse to a campaign (section 40). Neither
 answer changes what may be saved, and an answer goes without either rather than fail.
 
 **Recorded by.** "Tested and counselled by" may be left empty, so each entry of `SensitiveTests`, from `GET` and `PUT

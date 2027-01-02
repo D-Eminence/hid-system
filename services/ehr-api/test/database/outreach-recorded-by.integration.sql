@@ -385,7 +385,7 @@ create temporary table rb_new on commit drop as select * from (values
   (37, 'Hassan Health Worker', 'community_health_worker', 51), (38, 'Ini Scientist', 'lab', 51),
   (39, 'Joke Left', 'nurse', 51), (40, 'Kunle On Hold', 'nurse', 51), (41, 'Lami Disabled', 'nurse', 51),
   (42, 'Moji Off Staff', 'nurse', 51), (43, 'Nedu No Role', 'nurse', 51),
-  (44, 'Ola Once Administrator', 'admin', 51), (45, 'Pade Once Nurse', 'nurse', 51),
+  (44, 'Sade Once Administrator', 'admin', 51), (45, 'Pade Once Nurse', 'nurse', 51),
   (50, 'Oge Organiser', 'outreach_organiser', 61), (51, 'Peju Nurse', 'nurse', 61),
   (52, 'Qudus Administrator', 'org_admin', 61)) made(n, name, role_code, place);
 insert into rb_people select * from rb_new;
