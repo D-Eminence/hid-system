@@ -567,6 +567,37 @@ select pg_temp.auth_case('7c a wrong link token shows nothing', 'invalid',
 select pg_temp.auth_case('7d the link shows the group to a new helper', 'ready Lagos Island Health Volunteers new',
   format($s$select result || ' ' || group_name || ' ' || account_case from identity.preview_outreach_invitation(%L, %L)$s$,
     pg_temp.id('inv1'), pg_temp.hex('link-inv1')));
+-- The group's place is switched off, without the group being paused: the link isn't used up, and works when it is on again.
+create function pg_temp.place(is_on boolean) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  update identity.facilities set active = is_on, lifecycle_status = case when is_on then 'verified' else 'suspended' end
+   where id = pg_temp.id('fac1')::uuid;
+  set local session_replication_role = origin;
+end $$;
+create function pg_temp.organisation(is_on boolean) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  update identity.organizations set active = is_on where id = pg_temp.id('org1')::uuid;
+  set local session_replication_role = origin;
+end $$;
+select pg_temp.place(false);
+select pg_temp.auth_case('7d2 with the place switched off the link says so', 'group_unavailable',
+  format('select result from identity.preview_outreach_invitation(%L, %L)', pg_temp.id('inv1'), pg_temp.hex('link-inv1')));
+select pg_temp.auth_case('7d3 and nobody joins with a new password', 'group_unavailable',
+  format('select result from identity.accept_outreach_invitation_with_password(%L, %L, %L)',
+    pg_temp.id('inv1'), pg_temp.hex('link-inv1'), pg_temp.password_hash()));
+select pg_temp.auth_case('7d4 a wrong link token still shows nothing', 'invalid',
+  format('select result from identity.preview_outreach_invitation(%L, %L)', pg_temp.id('inv1'), pg_temp.hex('wrong')));
+select pg_temp.os_case('7d5 the invitation is still waiting', 'pending', session_user::text, null, null, null, null,
+  format('select status from identity.outreach_invitations where id = %L', pg_temp.id('inv1')), false, 'query');
+select pg_temp.place(true);
+select pg_temp.organisation(false);
+select pg_temp.auth_case('7d6 the same with its organisation switched off', 'group_unavailable',
+  format('select result from identity.preview_outreach_invitation(%L, %L)', pg_temp.id('inv1'), pg_temp.hex('link-inv1')));
+select pg_temp.organisation(true);
+select pg_temp.auth_case('7d7 switched on again, the same link is good', 'ready',
+  format('select result from identity.preview_outreach_invitation(%L, %L)', pg_temp.id('inv1'), pg_temp.hex('link-inv1')));
 select pg_temp.auth_case('7e the helper sets a password and joins', 'rows 2',
   format($s$insert into pg_temp.os_ids (label, id)
     select unnest(array['acct3', 'mem3']), unnest(array[account_id, membership_id])

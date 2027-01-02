@@ -769,3 +769,34 @@ three functions whose md5 it checks first: `outreach.validate_registration_age_c
 - 0182's block stands in the middle of the file, among the other registration grants. The sizes given above ("the first …
   bytes of this `runtime-grants.sql`") are those of the files before 0182. For a stop at one of those older numbers, take
   the file from the release named there.
+
+## 0183: Outreach keeps the key of every health-check save
+
+0183 needs 0181. `outreach.command_idempotency` accepts a third operation, `registration_screening_save`, and gets an
+index on the registration. No function, no grant and no row is changed, and no audit row is written.
+
+- **Order: 0183, then outreach-api.** The new outreach-api before 0183 refuses every save of the health checks (23514).
+  0183 went out without it: until the new outreach-api is released nothing writes the new operation.
+- **The Outreach page that shows a colleague's newer value after its own save was answered must be live before this
+  outreach-api, or go out with it.** An older page takes the answer to a repeated save for its own values.
+- Today's services work on the new schema.
+- **Lock:** `outreach.command_idempotency` in ACCESS EXCLUSIVE, tried for 5 seconds without queueing. While the file
+  runs, a registration waits.
+- **Growth:** one row for each save of the health checks, without a value. A redaction blanks its digest.
+- **A save whose answer is lost at the moment of the release** is known by its key only until the next save of the same
+  person's checks, as before.
+- **Undo:** put back the outreach-api of the release before. The wider list and the index may stay.
+
+## 0184: Outreach, small repairs in five functions
+
+0184 needs 0181. It changes the text of five functions, each checked by its md5 before and after; no table, index, policy,
+grant or row, and no audit row is written.
+
+- **What changes:** the yearly clean-up looks again for a Health ID before it removes a registration's details, and leaves
+  one that somebody is working on for its next run; a Health ID and a removal by support at the same moment come one
+  after the other; an invitation to a group whose place is switched off answers as one to a paused group does, and is not
+  used up.
+- **Order: any.** Today's services work on the new schema, and the new outreach-api works on the one before it.
+- **Lock:** none on a table. The whole file takes some milliseconds.
+- **It stops with "is not as 0181 left it"** when one of the five functions was changed since: nothing is applied then.
+- **Undo** (a migration, only if the owner signs it): the five texts from before this file. Nothing depends on the new ones.
