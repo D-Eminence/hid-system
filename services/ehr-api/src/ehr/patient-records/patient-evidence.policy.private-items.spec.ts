@@ -146,16 +146,16 @@ describe('Private items: medicines by name', () => {
   const MEDICINES: Record<string, string[]> = {
     'hepatitis B and C antivirals and their brands': ['Hepsera', 'Sebivo', 'Tyzeka', 'Myhep', 'MyHep LVIR', 'Hepcinat', 'Hepcinat LP', 'Velpanat', 'Natdac', 'Sofovir', 'Hepcvir',
       'Ledifos', 'Daklinza', 'Olysio', 'Viekira', 'Viekira Pak', 'Boceprevir', 'Telaprevir', 'Dasabuvir', 'Ombitasvir', 'Paritaprevir', 'SOF/DCV', 'SOF + DCV', 'SOF/LDV', 'SOF/VEL', 'Sof-Dac'],
-    'hormonal cancer treatment': ['Tamoxifen', 'Letrozole', 'Anastrozole', 'Exemestane', 'Fulvestrant', 'Goserelin', 'Leuprorelin', 'Leuprolide', 'Triptorelin', 'Degarelix',
-      'Bicalutamide', 'Flutamide', 'Abiraterone', 'Enzalutamide', 'Nolvadex', 'Femara', 'Arimidex', 'Aromasin', 'Faslodex', 'Zoladex', 'Lupron', 'Lupron Depot', 'Eligard',
+    'hormonal cancer treatment': ['Tamoxifen', 'Anastrozole', 'Exemestane', 'Fulvestrant', 'Goserelin', 'Leuprorelin', 'Leuprolide', 'Triptorelin', 'Degarelix',
+      'Bicalutamide', 'Flutamide', 'Abiraterone', 'Enzalutamide', 'Nolvadex', 'Arimidex', 'Aromasin', 'Faslodex', 'Zoladex', 'Lupron', 'Lupron Depot', 'Eligard',
       'Decapeptyl', 'Trelstar', 'Firmagon', 'Casodex', 'Zytiga', 'Xtandi'],
-    'cancer chemotherapy': ['Chemotherapy', 'Chemotherapeutic agent', 'Cytotoxic', 'Cyclophosphamide', 'Ifosfamide', 'Chlorambucil', 'Melphalan', 'Doxorubicin', 'Epirubicin', 'Daunorubicin',
+    'cancer chemotherapy': ['Chemotherapy', 'Chemotherapeutic agent', 'Cytotoxic', 'Ifosfamide', 'Chlorambucil', 'Melphalan', 'Doxorubicin', 'Epirubicin', 'Daunorubicin',
       'Adriamycin', 'Cisplatin', 'Carboplatin', 'Oxaliplatin', 'Paclitaxel', 'Docetaxel', 'Fluorouracil', '5-FU', '5 FU', '5FU', 'Capecitabine', 'Gemcitabine', 'Cytarabine',
-      'Pemetrexed', 'Vincristine', 'Vinblastine', 'Vinorelbine', 'Etoposide', 'Bleomycin', 'Dacarbazine', 'Temozolomide', 'Irinotecan', 'Endoxan', 'Cytoxan', 'Eloxatin',
+      'Pemetrexed', 'Vincristine', 'Vinblastine', 'Vinorelbine', 'Etoposide', 'Bleomycin', 'Dacarbazine', 'Temozolomide', 'Irinotecan', 'Eloxatin',
       'Taxol', 'Taxotere', 'Xeloda', 'Gemzar', 'Alimta', 'Oncovin', 'Navelbine', 'Temodal', 'Campto', 'Camptosar'],
     'targeted cancer medicines and antibodies': ['Imatinib', 'Nilotinib', 'Dasatinib', 'Erlotinib', 'Gefitinib', 'Sunitinib', 'Sorafenib', 'Lapatinib', 'Bortezomib', 'Lenalidomide',
-      'Trastuzumab', 'Pertuzumab', 'Bevacizumab', 'Cetuximab', 'Panitumumab', 'Pembrolizumab', 'Nivolumab', 'Ipilimumab', 'Atezolizumab', 'Durvalumab', 'Daratumumab',
-      'Obinutuzumab', 'Brentuximab', 'Glivec', 'Gleevec', 'Tasigna', 'Sprycel', 'Tarceva', 'Iressa', 'Velcade', 'Revlimid', 'Herceptin', 'Kadcyla', 'Perjeta', 'Avastin',
+      'Trastuzumab', 'Pertuzumab', 'Cetuximab', 'Panitumumab', 'Pembrolizumab', 'Nivolumab', 'Ipilimumab', 'Atezolizumab', 'Durvalumab', 'Daratumumab',
+      'Obinutuzumab', 'Brentuximab', 'Glivec', 'Gleevec', 'Tasigna', 'Sprycel', 'Tarceva', 'Iressa', 'Velcade', 'Revlimid', 'Herceptin', 'Kadcyla', 'Perjeta',
       'Erbitux', 'Keytruda', 'Opdivo'],
     'opioid and alcohol dependence treatment': ['Methadone', 'Buprenorphine', 'Buprenorphine/naloxone', 'Suboxone', 'Subutex', 'Naltrexone', 'Disulfiram', 'Antabuse',
       'Acamprosate', 'Campral', 'Nalmefene', 'Selincro'],
@@ -170,6 +170,13 @@ describe('Private items: medicines by name', () => {
     for (const name of names) for (const form of [name, name.toUpperCase(), name.toLowerCase(), `${name} as directed`, `Tab ${name}`])
       expect([form, kept(prescription(form))]).toEqual([form, false]);
   });
+
+  // The clinical lead's answer of 2 Jan 2027: each is also given for illnesses that aren't cancer, as methotrexate is.
+  it.each(['Cyclophosphamide', 'Endoxan', 'Cytoxan', 'Bevacizumab', 'Avastin', 'Letrozole', 'Femara', 'Methotrexate', 'Hydroxyurea', 'Rituximab'])(
+    'shows %s, and hides it beside a listed medicine or a private reason', (name) => {
+      for (const form of [name, name.toUpperCase(), name.toLowerCase(), `${name} as directed`, `Tab ${name}`]) expect([form, kept(prescription(form))]).toEqual([form, true]);
+      for (const form of [`${name} + doxorubicin`, `${name} (chemotherapy)`]) expect([form, kept(prescription(form))]).toEqual([form, false]);
+    });
 
   it('hides a listed medicine whatever stands beside it', () => {
     for (const medication of ['Preventive chemotherapy, cisplatin', 'Chemotherapy for breast cancer', 'Oral rehydration salts and misoprostol', 'Levonorgestrel (Plan B)'])
@@ -218,8 +225,9 @@ describe('Private items: tests, by the policy and by the SQL pattern lab-api sha
       expect(list.filter((fragment, i) => list.indexOf(fragment) !== i)).toEqual([]);
   });
 
-  // High-risk HPV DNA (cervix), HCV RNA and its viral load, ethanol (blood; serum or plasma), the MMSE, AUDIT and AUDIT-C.
-  it.each(['21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2'])(
+  // High-risk HPV DNA (cervix), HCV RNA and its viral load, ethanol (blood; serum or plasma), the MMSE, AUDIT and AUDIT-C;
+  // then a rapid HIV test, syphilis by VDRL, haemagglutination and rapid test, and the haemoglobin genotype.
+  it.each(['21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2', '80387-4', '5292-8', '8041-6', '106936-8', '49316-3'])(
     'hides LOINC %s whatever the name, and only under LOINC', (code) => {
       expect(SENSITIVE_LOINC_CODES).toContain(code);
       for (const system of ['http://loinc.org', 'LOINC', 'urn:oid:2.16.840.1.113883.6.1']) {

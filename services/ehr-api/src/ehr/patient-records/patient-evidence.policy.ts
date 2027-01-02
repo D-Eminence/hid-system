@@ -587,7 +587,10 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
  * HPV DNA in the cervix (21440-3, 30167-1), HCV RNA (11259-9) and HCV RNA
  * viral load (11011-4), ethanol in blood (5640-8) and in serum or plasma
  * (5643-2), the MMSE (72107-6), and the AUDIT and AUDIT-C total scores
- * (75624-7, 75626-2). Identical to SENSITIVE_LOINC_CODES in lab-api's
+ * (75624-7, 75626-2). The laboratory counter's codes (2 Jan 2027), checked in
+ * the same table: HIV 1+2 Ab by rapid test (80387-4), syphilis by VDRL
+ * (5292-8), by haemagglutination (8041-6) and by rapid test (106936-8), and the
+ * haemoglobin genotype by electrophoresis (49316-3). Identical to SENSITIVE_LOINC_CODES in lab-api's
  * patient-results.service.ts.
  */
 export const SENSITIVE_LOINC_CODES = [
@@ -595,6 +598,7 @@ export const SENSITIVE_LOINC_CODES = [
   '2106-3', '21198-7', '2119-6', '2857-1', '35741-8', '1834-1', '19176-1', '2039-6', '10334-1',
   '7918-6', '29893-5', '31201-7', '5221-7', '10351-5', '25836-8', '2118-8', '19080-2',
   '21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2',
+  '80387-4', '5292-8', '8041-6', '106936-8', '49316-3',
 ] as const;
 /** LOINC as a code system: its name or URL ("http://loinc.org"), or its OID (2.16.840.1.113883.6.1, also as "urn:oid:..."). Same in SQL and JS. */
 export const LOINC_SYSTEM_SQL_PATTERN = '(loinc|(^|[^0-9.])2[.]16[.]840[.]1[.]113883[.]6[.]1($|[^0-9.]))';
@@ -815,22 +819,24 @@ export const SENSITIVE_MEDICINE_FRAGMENTS = [
   'boceprevir', 'telaprevir', 'dasabuvir', 'ombitasvir', 'paritaprevir', 'sof[^a-z0-9]*(?:dcv|ldv)',
   'hepsera', 'sebivo', 'tyzeka', 'myhep[a-z]*', 'hepcinat[a-z]*', 'velpanat', 'natdac', 'sofovir', 'hepcvir[a-z]*', 'ledifos', 'daklinza',
   'olysio', 'viekira[a-z]*',
-  // Hormonal cancer treatment:
-  'tamoxifen', 'letrozole', 'anastrozole', 'exemestane', 'fulvestrant', 'goserelin', 'leuprorelin', 'leuprolide', 'triptorelin', 'degarelix',
+  // Hormonal cancer treatment. Not letrozole (Femara), which is also given to help a woman conceive (the clinical lead's answer of 2 Jan 2027):
+  'tamoxifen', 'anastrozole', 'exemestane', 'fulvestrant', 'goserelin', 'leuprorelin', 'leuprolide', 'triptorelin', 'degarelix',
   'bicalutamide', 'flutamide', 'abiraterone', 'enzalutamide',
-  'nolvadex', 'femara', 'arimidex', 'aromasin', 'faslodex', 'zoladex', 'lupron[a-z]*', 'eligard', 'decapeptyl', 'trelstar', 'firmagon',
+  'nolvadex', 'arimidex', 'aromasin', 'faslodex', 'zoladex', 'lupron[a-z]*', 'eligard', 'decapeptyl', 'trelstar', 'firmagon',
   'casodex', 'zytiga', 'xtandi',
   // Cancer chemotherapy, then targeted medicines and antibodies. Not methotrexate, hydroxyurea or rituximab, which are
-  // also given for rheumatoid arthritis, sickle cell disease and autoimmune disease. 5-FU takes one mark at most.
-  'chemotherap[a-z]*', 'cytotoxic', 'cyclophosphamide', 'ifosfamide', 'chlorambucil', 'melphalan', 'doxorubicin', 'epirubicin', 'daunorubicin',
+  // also given for rheumatoid arthritis, sickle cell disease and autoimmune disease; nor cyclophosphamide (Endoxan,
+  // Cytoxan), for lupus and kidney disease, and bevacizumab (Avastin), for eye disease (the clinical lead's answer of
+  // 2 Jan 2027). 5-FU takes one mark at most.
+  'chemotherap[a-z]*', 'cytotoxic', 'ifosfamide', 'chlorambucil', 'melphalan', 'doxorubicin', 'epirubicin', 'daunorubicin',
   'adriamycin', 'cisplatin', 'carboplatin', 'oxaliplatin', 'paclitaxel', 'docetaxel', 'fluorouracil', '5[^a-z0-9]?fu', 'capecitabine',
   'gemcitabine', 'cytarabine', 'pemetrexed', 'vincristine', 'vinblastine', 'vinorelbine', 'etoposide', 'bleomycin', 'dacarbazine',
   'temozolomide', 'irinotecan',
-  'endoxan', 'cytoxan', 'eloxatin', 'taxol', 'taxotere', 'xeloda', 'gemzar', 'alimta', 'oncovin', 'navelbine', 'temodal', 'campto', 'camptosar',
+  'eloxatin', 'taxol', 'taxotere', 'xeloda', 'gemzar', 'alimta', 'oncovin', 'navelbine', 'temodal', 'campto', 'camptosar',
   'imatinib', 'nilotinib', 'dasatinib', 'erlotinib', 'gefitinib', 'sunitinib', 'sorafenib', 'lapatinib', 'bortezomib', 'lenalidomide',
-  'trastuzumab', 'pertuzumab', 'bevacizumab', 'cetuximab', 'panitumumab', 'pembrolizumab', 'nivolumab', 'ipilimumab', 'atezolizumab',
+  'trastuzumab', 'pertuzumab', 'cetuximab', 'panitumumab', 'pembrolizumab', 'nivolumab', 'ipilimumab', 'atezolizumab',
   'durvalumab', 'daratumumab', 'obinutuzumab', 'brentuximab',
-  'glivec', 'gleevec', 'tasigna', 'sprycel', 'tarceva', 'iressa', 'velcade', 'revlimid', 'herceptin', 'kadcyla', 'perjeta', 'avastin',
+  'glivec', 'gleevec', 'tasigna', 'sprycel', 'tarceva', 'iressa', 'velcade', 'revlimid', 'herceptin', 'kadcyla', 'perjeta',
   'erbitux', 'keytruda', 'opdivo',
   // Opioid and alcohol dependence treatment (not tramadol, codeine or morphine, which are given for pain):
   'methadone', 'buprenorphine', 'naltrexone', 'disulfiram', 'acamprosate', 'nalmefene', 'suboxone', 'subutex', 'antabuse', 'campral', 'selincro',

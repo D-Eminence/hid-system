@@ -15,7 +15,7 @@ const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3
 // `patientId` (for the audit row only) and `fromMergedRecord`. Since the laboratory can withdraw a result, a withdrawal
 // of any version leaves the result out, not only one of the current version. Nothing else in the text changed.
 const STAFF_LAB_QUERY_SHA256 = '4cca7191b9925ccad85744156b75051488593d386ab6db4ac80f64e1da272776';
-const LOINC_SHA256 = 'cd437f3ce0885e4427789ceddbfbe4b209c9cd94829d6ddb31a8c3d8e39d066e';
+const LOINC_SHA256 = 'e0086ff76b9142f9d3fcd53612e898a79ba8ae8ba070849fb72408b30897961a';
 
 describe('Lab result queries for the patient and the staff chat (A6)', () => {
   it('keeps the staff query exactly as it is, with the correction reason', () => {
@@ -849,7 +849,8 @@ describe('Private items: further tests left out, and the ordinary ones near them
   });
 
   // High-risk HPV DNA (cervix), HCV RNA and its viral load, ethanol (blood; serum or plasma), the MMSE, AUDIT and AUDIT-C.
-  it.each(['21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2'])('leaves out LOINC %s', (code) => {
+  // Then a rapid HIV test, syphilis by VDRL, haemagglutination and rapid test, and the haemoglobin genotype.
+  it.each(['21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2', '80387-4', '5292-8', '8041-6', '106936-8', '49316-3'])('leaves out LOINC %s', (code) => {
     expect(SENSITIVE_LOINC_SQL_LIST).toContain(`'${code}'`);
   });
 });

@@ -2272,11 +2272,14 @@ and diagnoses by name only are 0166, a later file released alone.
       scan); a marrow aspirate and a bone marrow examination; the MMSE,
       AUDIT-C, AUDIT by its full name, and AUDIT or CAGE beside
       questionnaire, score or screen.
-    - **Nine LOINC codes**, in both services, each checked in the National
+    - **Fourteen LOINC codes**, in both services, each checked in the National
       Library of Medicine's LOINC table: HPV DNA (21440-3, 30167-1), HCV RNA
       (11259-9) and its viral load (11011-4), ethanol in blood (5640-8) and
       in serum or plasma (5643-2), the MMSE (72107-6), and the AUDIT and
-      AUDIT-C total scores (75624-7, 75626-2).
+      AUDIT-C total scores (75624-7, 75626-2); and, since 2 Jan 2027, HIV by
+      rapid test (80387-4), syphilis by VDRL (5292-8), haemagglutination
+      (8041-6) and rapid test (106936-8), and the haemoglobin genotype by
+      electrophoresis (49316-3).
     - **Diagnoses**, by ICD-10 code (`INTERFACE_CONTRACT.md`, Wave 0 R-1)
       and by their common names: neoplasms of uncertain behaviour,
       intentional self-harm, abuse and maltreatment, contact with an STI or
@@ -2292,8 +2295,10 @@ and diagnoses by name only are 0166, a later file released alone.
       emergency contraception. They are judged by name alone, whatever they
       are given for.
     - **Not on the lists, on purpose**: ordinary contraceptive medicines,
-      ribavirin, methotrexate, rituximab and hydroxyurea, tramadol, codeine
-      and morphine as prescriptions, an accidental overdose, tubal occlusion
+      ribavirin, methotrexate, rituximab and hydroxyurea, cyclophosphamide
+      (Endoxan, Cytoxan), bevacizumab (Avastin) and letrozole (Femara), which
+      are also given for illnesses that aren't cancer (2 Jan 2027), tramadol,
+      codeine and morphine as prescriptions, an accidental overdose, tubal occlusion
       by itself (mostly a finding in infertility), tuberculosis tests,
       diagnoses and medicines, "TB drug panel" and "Anti-TB chemotherapy"
       included (the urine TB-LAM is on the test list), "Plan B" of oral
