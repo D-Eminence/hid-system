@@ -12,7 +12,7 @@ export interface CampaignStaff {
   yourRole: CampaignRole | null;
   /** Whom the caller may add: any staff as a campaign admin, clinicians and nurses as the hospital's administrator. */
   mayAdd: 'staff' | 'clinicians' | null;
-  /** `seesFollowUps` to the hospital's administrator only: whether they may read sensitive results there today. */
+  /** `seesFollowUps` to the hospital's administrator only, of members, clinicians and nurses: whether they may read sensitive results there today. */
   people: { membershipId: string; name: string; campaignRole: CampaignRole | null; seesFollowUps?: boolean }[];
 }
 export interface CampaignMember {

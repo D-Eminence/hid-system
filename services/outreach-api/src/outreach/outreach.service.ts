@@ -764,12 +764,19 @@ export class OutreachService {
       const people = result.rows.map((row) => ({ membershipId: row.membership_id, name: row.display_name,
         campaignRole: row.campaign_role }));
       const yourRole = people.find((person) => person.membershipId === context.membershipId)?.campaignRole ?? null;
-      if (yourRole === 'admin') return { yourRole, mayAdd: 'staff', people };
-      if (!await this.hospitalAdmin(client)) return { yourRole, mayAdd: null, people };
+      const hospitalAdmin = await this.hospitalAdmin(client);
+      if (yourRole !== 'admin' && !hospitalAdmin) return { yourRole, mayAdd: null, people };
+      if (!hospitalAdmin) return { yourRole, mayAdd: 'staff', people };
       const listed = await client.query<{ membership_id: string; display_name: string; campaign_role: CampaignRole | null;
         sees_follow_ups: boolean }>('select membership_id, display_name, campaign_role, sees_follow_ups from outreach.campaign_clinicians($1)', [id]);
-      return { yourRole, mayAdd: 'clinicians', people: listed.rows.map((row) => ({ membershipId: row.membership_id,
-        name: row.display_name, campaignRole: row.campaign_role, seesFollowUps: row.sees_follow_ups })) };
+      if (yourRole !== 'admin') return { yourRole, mayAdd: 'clinicians', people: listed.rows.map((row) => ({
+        membershipId: row.membership_id, name: row.display_name, campaignRole: row.campaign_role, seesFollowUps: row.sees_follow_ups })) };
+      // The campaign's own admin who is the hospital's administrator too adds anybody, and sees the same of those listed.
+      const sees = new Map(listed.rows.map((row) => [row.membership_id, row.sees_follow_ups]));
+      return { yourRole, mayAdd: 'staff', people: people.map((person) => {
+        const seesFollowUps = sees.get(person.membershipId);
+        return seesFollowUps === undefined ? person : { ...person, seesFollowUps };
+      }) };
     }, { readOnly: true });
   }
 

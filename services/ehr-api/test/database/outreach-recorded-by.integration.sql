@@ -549,6 +549,13 @@ select pg_temp.outcome('6x an administrator''s role that is switched off adminis
 update auth.roles set active = true where code = 'admin';
 select pg_temp.outcome('6v who is in it now, to the administrator', '31 enumerator, 33 health_worker, 35 enumerator (blind), 36 admin (blind), 34',
   pg_temp.listed(30, 60));
+-- A member who works there now but may not read sensitive results: the receptionist n=44, in the closed campaign.
+set local session_replication_role = replica;
+insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id, added_by_membership_id)
+values (pg_temp.fid('07', 61), pg_temp.fid('00', 52), pg_temp.fid('03', 44), 'enumerator', pg_temp.fid('01', 31), pg_temp.fid('03', 31));
+set local session_replication_role = origin;
+select pg_temp.outcome('6v2 a member at work there who may not read results sees no follow-up either',
+  '34 health_worker, 36 admin (blind), 44 enumerator (blind), 31, 33', pg_temp.listed(30, 61));
 
 -- An administrator who is no longer one, or not yet: a membership that has ended or is on hold, an account disabled, off the staff.
 -- Each is put back before the next.
@@ -573,6 +580,17 @@ select pg_temp.outcome('6y4 or who is off the staff', 'false none 42501: OUTREAC
   pg_temp.administers_when(format('update identity.staff set active = false where id = %L', pg_temp.fid('02', 30)),
     format('update identity.staff set active = true where id = %L', pg_temp.fid('02', 30))));
 select pg_temp.outcome('6y5 and each was put back', 'true', pg_temp.administers(30));
+-- The same account as a receptionist there, in a second membership (n=47): what it may do as the administrator stays with that one.
+insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id, membership_role, app_role, is_primary, active)
+values (pg_temp.fid('03', 47), pg_temp.fid('02', 30), pg_temp.fid('01', 30), pg_temp.fid('00', 51), pg_temp.fid('00', 52),
+  'receptionist', 'receptionist', false, true);
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason, granted_at)
+values (gen_random_uuid(), pg_temp.fid('01', 30), 'receptionist', 'facility', pg_temp.fid('03', 47), pg_temp.fid('00', 52),
+  'Synthetic recorded-by suite role', now() - interval '1 day');
+select pg_temp.outcome('6y6 at the desk of the same hospital, in another membership, they administer nothing',
+  'false 42501: OUTREACH_HOSPITAL_ADMIN_REQUIRED true', concat_ws(' ', pg_temp.administers(30, membership => 47), pg_temp.as_person(30,
+    format('select outreach.add_campaign_clinician(%L, %L, %L)', pg_temp.fid('07', 60), pg_temp.fid('03', 34), 'enumerator'),
+    membership => 47), pg_temp.administers(30)));
 -- Any purpose but direct care, and none at all: unknown is no. The list and the addition answer as to anybody else.
 select pg_temp.outcome('6z outside direct care, or with no purpose, they administer nothing',
   (select string_agg('no none 42501: OUTREACH_HOSPITAL_ADMIN_REQUIRED', '|') from generate_series(1, 5)),

@@ -330,6 +330,20 @@ describe('OutreachService campaign admins', () => {
       await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toMatchObject({ yourRole: 'enumerator',
         mayAdd: 'clinicians' });
     });
+
+    it('sees the same of its members where they are the campaign\'s own admin, and may still add anybody', async () => {
+      const mine = { membership_id: ids.membership, display_name: 'Ada Administrator', campaign_role: 'admin' };
+      const left = { membership_id: 'left', display_name: 'Chidi Left', campaign_role: 'enumerator' };
+      const desk = { membership_id: 'desk', display_name: 'Dayo Desk', campaign_role: null };
+      const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [mine, left, desk] })
+        .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: true }] })
+        .mockResolvedValueOnce({ rows: [{ ...mine, sees_follow_ups: false }, { ...left, sees_follow_ups: false },
+          { membership_id: other, display_name: 'Bayo Nurse', campaign_role: null, sees_follow_ups: true }] });
+      await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: 'admin', mayAdd: 'staff', people: [
+        { membershipId: ids.membership, name: 'Ada Administrator', campaignRole: 'admin', seesFollowUps: false },
+        { membershipId: 'left', name: 'Chidi Left', campaignRole: 'enumerator', seesFollowUps: false },
+        { membershipId: 'desk', name: 'Dayo Desk', campaignRole: null }] });
+    });
   });
 
   it('adds only active staff at the facility, and not twice', async () => {
@@ -366,7 +380,7 @@ describe('OutreachService campaign admins', () => {
   it('lists a campaign\'s people by name with the caller\'s own role', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [
       { membership_id: ids.membership, display_name: 'Ada Admin', campaign_role: 'admin' },
-      { membership_id: other, display_name: 'Bayo Candidate', campaign_role: null }] });
+      { membership_id: other, display_name: 'Bayo Candidate', campaign_role: null }] }).mockResolvedValueOnce({ rows: [{ there: false }] });
     await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: 'admin', mayAdd: 'staff', people: [
       { membershipId: ids.membership, name: 'Ada Admin', campaignRole: 'admin' },
       { membershipId: other, name: 'Bayo Candidate', campaignRole: null }] });

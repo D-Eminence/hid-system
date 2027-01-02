@@ -4548,7 +4548,10 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
     people. Each of these also has `seesFollowUps`: whether that person may read
     sensitive results there today. A member who has left is still listed, with
     `false`. A campaign where no member has `true` has nobody who sees its
-    follow-ups.
+    follow-ups;
+  - to that administrator, where they are also one of the campaign's admins: the
+    admins' list, with `seesFollowUps` on its members and on the clinicians and
+    nurses in it.
 - `mayAdd` says whom the caller may add: `staff` (the campaign's admins: any
   active staff member, in any role), `clinicians` (the hospital's
   administrator: the clinicians and nurses listed, as `health_worker` or
@@ -4600,7 +4603,7 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 **Volunteers join by themselves (0178).** Owner's
 decision: at an outreach group the organiser no longer adds a volunteer to
 each campaign. A hospital's own outreach team is unchanged: its campaigns'
-admins still add people.
+admins still add people, and so does the hospital's administrator (0224).
 - Accepting an invitation adds the person as an `enumerator` to every campaign
   of that group that is not closed and has not ended, so they can register
   people straight away. A `planned` campaign counts; registering in it still
