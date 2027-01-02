@@ -921,6 +921,28 @@ minimatch 11.0.8 to 11.0.13. Both are moderate and about memory kept for glob pa
 aws-cdk-lib 2.280.1, the latest, still bundles minimatch 11.0.22 and the matcher 1.1.10.
 The basis is the same, and the three entries expire on 29 January 2027 with the one above.
 
+**January 2027: the move, rehearsed with aws-cdk-lib 2.280.1.** infra/aws moved to
+aws-cdk-lib 2.280.1 (minimatch 11.0.22, the matcher 1.1.10). It writes cloud assembly
+schema 56, so the CLI moved with it, to aws-cdk 2.1153.0. The synthesized templates for
+development, staging sleep/economy/fidelity and production are identical to those from
+2.278.0 apart from the `CDKMetadata` version string. GHSA-x3pc-7mcg-p4r2 is fixed in it and
+its entry is deleted (left in place it fails as stale). The other three entries stay until 29
+January 2027: no aws-cdk-lib release carries minimatch 11.0.25 yet. When one does:
+
+```
+npm view aws-cdk-lib@latest version                       # and, in its package, what it bundles
+npm --prefix infra/aws install --save-exact aws-cdk-lib@<version>
+npm --prefix infra/aws install --save-exact --save-dev aws-cdk@<the newest CLI>
+node -p "require('./infra/aws/node_modules/aws-cdk-lib/node_modules/minimatch/package.json').version"
+npm --prefix infra/aws audit                              # 0 vulnerabilities
+```
+
+Then delete the three entries, correct the two tests that count them in
+`release/test/npm-audit-exceptions.test.mjs`, and synthesize and verify every environment
+(`synth:dev`, `synth:staging:sleep`, `:economy`, `:fidelity`, `synth:prod`, each followed by
+`verify:synth` with the same variables, then `verify:policy`, `typecheck` and `test`).
+Compare the templates with those from before: nothing but `CDKMetadata` may differ.
+
 ## npm audit exception: picomatch in apps/ehr build tooling (2026-11-17)
 
 The EHR release-bound offline cache job of `tuf-local-gates.yml` now
