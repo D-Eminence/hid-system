@@ -4760,14 +4760,14 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
 | 403 | `OUTREACH_INVITATION_WRONG_ACCOUNT` | sent to another email; it stays good for that person |
 | 409 | `OUTREACH_INVITATION_ALREADY_ACCEPTED`, `OUTREACH_INVITEE_ALREADY_MEMBER` | used, or already in the group: an ordinary sign-in works while they are in the group; somebody whose access was ended since needs their newest invitation |
 | 410 | `OUTREACH_INVITATION_EXPIRED` | expired or cancelled; pausing a group cancels its invitations |
-| 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused |
+| 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused, or its place is switched off (since 0184). An invitation is not used up by a place that is switched off: it works again when the place does, while it is still valid. The preview and the other two ways of accepting answer the same |
 | 403, 409 | `OUTREACH_INVITATION_NOT_ELIGIBLE`, `OUTREACH_INVITATION_PATIENT_LOGIN` | the person's own invitation, but this login cannot join a group |
-| 403 | `PRODUCT_NOT_AUTHORISED` | accepted, but the group's place itself is switched off and the person has no other that opens Outreach: no session |
+| 403 | `PRODUCT_NOT_AUTHORISED` | accepted, but the group's place itself is switched off and the person has no other that opens Outreach: no session. Since 0184 only when it is switched off at that very moment |
 
 - After that 403 the person is in the group, but the ordinary sign-in answers
   the same until the group's place is switched on again: say so, and don't offer
-  the sign-in. Somebody whom another place lets into Outreach, or who works
-  nowhere, gets 200 and a session without this group.
+  the sign-in. At that same moment somebody whom another place lets into
+  Outreach, or who works nowhere, gets 200 and a session without this group.
 - If the session cannot be opened after accepting (5xx), the person is in the
   group. The same request again answers 409
   `OUTREACH_INVITATION_ALREADY_ACCEPTED`; offer the ordinary sign-in. The same
@@ -6169,7 +6169,8 @@ of a signed-in account at any facility, and nothing once the patient has a date 
 see the patient**: its caller must have decided that first. No route calls it yet; it is for the hospital's view of the
 record.
 
-The yearly clean-up (§48) goes on leaving a registration with a Health ID alone, under 18 too.
+The yearly clean-up (§48) goes on leaving a registration with a Health ID alone, under 18 too. Since 0184 that holds for
+one made at the same moment too: the clean-up leaves a registration somebody is working on for its next run.
 
 The database writes one audit row, `outreach.health-id.created-unclaimed` with `{ channel: none, under18: true }`.
 

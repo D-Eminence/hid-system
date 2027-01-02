@@ -663,3 +663,21 @@ test('0181\'s two busy refusals, read from the file, are ones the dry run retrie
   // Everything that needs the locks comes after them.
   assert.ok(sql.indexOf('create table identity.outreach_health_id_ages') > sql.indexOf('exception when lock_not_available then'));
 });
+
+test('0183\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0183_outreach_screening_save_keys.sql';
+  const refusals = await busyRefusalsOf(file);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  assert.deepEqual(refusals, [
+    '0183: outreach.command_idempotency is busy, and this transaction already holds an earlier migration\'s locks, so it does not wait; '
+      + `nothing applied; ${tail}`,
+    `0183: outreach.command_idempotency stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+  // Everything that needs the lock comes after it.
+  assert.ok(sql.indexOf('alter table outreach.command_idempotency') > sql.indexOf('exception when lock_not_available then'));
+});

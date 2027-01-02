@@ -217,6 +217,10 @@ const acceptedMigrations = new Map([
   ['0181_outreach_health_id_under_18.sql', 'd03fdbdd24c4cf6bb64eb4b0106a592b42bf590ae622be6f5c5038ea8b10d24d'],
   // Registration candidates, one function for both registration routes (needs 0177), unsigned.
   ['0182_registration_candidates.sql', '7e15b8f4c05d9388733ffdf58c75ba2bbbf60832bd9ea62fda7595fd409809a5'],
+  // Outreach keeps the Idempotency-Key of every health-check save, unsigned.
+  ['0183_outreach_screening_save_keys.sql', 'e753df41128f7f19dc64dbed18a3e86bb96740cf423505403d318445bdb12646'],
+  // Outreach, small repairs in five functions (needs 0181), unsigned.
+  ['0184_outreach_registration_locks.sql', '3ce2230a8ec071d358c9d951708191896223348524a05963a68601e7be5bf6e4'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0182",
-    "count": 183,
+    "last": "0184",
+    "count": 185,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -829,6 +829,14 @@
       {
         "name": "0182_registration_candidates.sql",
         "sha256": "7e15b8f4c05d9388733ffdf58c75ba2bbbf60832bd9ea62fda7595fd409809a5"
+      },
+      {
+        "name": "0183_outreach_screening_save_keys.sql",
+        "sha256": "e753df41128f7f19dc64dbed18a3e86bb96740cf423505403d318445bdb12646"
+      },
+      {
+        "name": "0184_outreach_registration_locks.sql",
+        "sha256": "3ce2230a8ec071d358c9d951708191896223348524a05963a68601e7be5bf6e4"
       }
     ]
   },
