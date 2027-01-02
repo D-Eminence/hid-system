@@ -1446,12 +1446,12 @@ reads no setting for it: it needs only 0166's image, whose
   only requests with a code (`l.test_code is not null`,
   `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
   only results of a requested test with a code (`t.code is not null`,
-  `patient-results.service.ts:430`), and the record chat's second layer
+  `patient-results.service.ts:452`), and the record chat's second layer
   leaves out a lab result or request whose code is null or blank
-  (`patient-evidence.policy.ts:883-887`). Only the name-only path writes
+  (`patient-evidence.policy.ts:1056-1060`). Only the name-only path writes
   a null code (both columns were `NOT NULL` before 0166), so nothing a
   patient sees today is hidden by it. A coded test is still judged by its
-  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:745-749`).
+  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:911-915`).
   One read is not covered, as Ola accepted on #258: a request routed to
   another facility's lab still shows its test name and clinical
   information on the patient's Sent orders card
@@ -2200,9 +2200,10 @@ and diagnoses by name only are 0166, a later file released alone.
       Call 5 pins what round 2 hid without naming it ("Fixed in 95%
       ethanol, levels of cellularity adequate", the unit "P/24 h", the
       diagnosis "Cause not yet determined - r/o malaria"). The string is
-      still one in both services, now sha256
-      `462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987`
-      (11,740 characters), pinned in both query specs. One look-ahead, no
+      still one in both services, with the private items of 28 Dec 2026
+      (below) sha256
+      `1f0488d03454c20432769257efb661bc473d570c9ef8cdd8ca085bd4d0161533`
+      (12,991 characters), pinned in both query specs. One look-ahead, no
       quote or backslash; only the accented letters and the hooked k are
       beyond ASCII.
     - **The result's own text.** lab-api's `PATIENT_SELF_LAB_QUERY` also
@@ -2210,10 +2211,10 @@ and diagnoses by name only are 0166, a later file released alone.
       reference range of a value of its released version (`not exists`
       over `lab.result_revisions`; the unit and the range since Ola's call
       2 for round 2) or its specimen type matches the test list
-      (`patient-results.service.ts:426-429`), and the record chat's second
+      (`patient-results.service.ts:448-451`), and the record chat's second
       layer reads a lab result's `textValue`, `specimen`, `unit` and
       `referenceRange` the same way
-      (`patient-evidence.policy.ts:888-899`). So "Rapid test" with the
+      (`patient-evidence.policy.ts:1061-1072`). So "Rapid test" with the
       value "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS
       specimen, or a result whose range reads "Non-reactive (HIV-1/2)", is
       hidden. The whole list is read in the value, the unit and the
@@ -2226,8 +2227,8 @@ and diagnoses by name only are 0166, a later file released alone.
       booking visit, "preg", pregnan... and its misspellings, each in its
       place in the list), as `SENSITIVE_RANGE_SQL_PATTERN`, one string in
       both services, sha256
-      `803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0`
-      (11,586 characters), pinned in both query specs. So an Hb, TSH or
+      `9bd721d0fd1a506a9ed257f5ddf33978ef0b4211d6c76d9791db4a4c87511015`
+      (12,837 characters), pinned in both query specs. So an Hb, TSH or
       prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
       g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L", "Antenatal
       booking: 11.0 or more") no longer hides the result, while a range
@@ -2254,8 +2255,60 @@ and diagnoses by name only are 0166, a later file released alone.
       name (ORD-7, "Lab requests by name only", above). A routed order
       still shows its test name on the patient's Sent orders card, which
       Ola accepted.
+  - **The private items (28 Dec 2026)**; branch
+    `feature/patient-chat-private-items`, ehr-api and lab-api only, no
+    migration. Each group below is on the lists by name, and by code where
+    one is given:
+    - **Tests**, one string in both services. In the shared part, so read
+      in a diagnosis's name too: papillomavirus without "human", and
+      Mycoplasma genitalium. As test words only: "MGen"; a drug screen by
+      one drug's name alone (benzodiazepines, opiates, cannabis, THC,
+      amphetamines, cocaine, morphine, methadone, buprenorphine, fentanyl,
+      barbiturates, MDMA, ketamine), a drug panel when that is the whole
+      name, or of urine or of illicit drugs, and urine for drugs;
+      non-invasive prenatal testing written out, cell-free DNA, trisomy,
+      aneuploidy, a Down syndrome screen, risk or test, double, triple and
+      quadruple markers, the Harmony test and nuchal translucency (or an NT
+      scan); a marrow aspirate and a bone marrow examination; the MMSE,
+      AUDIT-C, AUDIT by its full name, and AUDIT or CAGE beside
+      questionnaire, score or screen.
+    - **Fourteen LOINC codes**, in both services, each checked in the National
+      Library of Medicine's LOINC table: HPV DNA (21440-3, 30167-1), HCV RNA
+      (11259-9) and its viral load (11011-4), ethanol in blood (5640-8) and
+      in serum or plasma (5643-2), the MMSE (72107-6), and the AUDIT and
+      AUDIT-C total scores (75624-7, 75626-2); and, since 2 Jan 2027, HIV by
+      rapid test (80387-4), syphilis by VDRL (5292-8), haemagglutination
+      (8041-6) and rapid test (106936-8), and the haemoglobin genotype by
+      electrophoresis (49316-3).
+    - **Diagnoses**, by ICD-10 code (`INTERFACE_CONTRACT.md`, Wave 0 R-1)
+      and by their common names: neoplasms of uncertain behaviour,
+      intentional self-harm, abuse and maltreatment, contact with an STI or
+      HIV, HIV screening and counselling, hepatitis carriage, contraception,
+      the outcome of delivery and postnatal care. An overdose, a poisoning
+      or an ingestion is read only when it is said to be deliberate or
+      intentional, or taken with intent; "not", "non-" or "unlikely to be"
+      deliberate is read as unintentional.
+    - **Medicines**, by name: more hepatitis B and C antivirals and their
+      brands, the hormonal cancer treatments, cancer chemotherapy medicines,
+      targeted cancer medicines and antibodies the list names, opioid and
+      alcohol dependence treatment, misoprostol and mifepristone, and
+      emergency contraception. They are judged by name alone, whatever they
+      are given for.
+    - **Not on the lists, on purpose**: ordinary contraceptive medicines,
+      ribavirin, methotrexate, rituximab and hydroxyurea, cyclophosphamide
+      (Endoxan, Cytoxan), bevacizumab (Avastin) and letrozole (Femara), which
+      are also given for illnesses that aren't cancer (2 Jan 2027), tramadol,
+      codeine and morphine as prescriptions, an accidental overdose, tubal occlusion
+      by itself (mostly a finding in infertility), tuberculosis tests,
+      diagnoses and medicines, "TB drug panel" and "Anti-TB chemotherapy"
+      included (the urine TB-LAM is on the test list), "Plan B" of oral
+      rehydration, and Down syndrome as a diagnosis. The specs
+      `patient-evidence.policy.private-items.spec.ts` and
+      `patient-evidence.policy.stays-visible.spec.ts` hold both halves.
   A false match hides a name the patient could have seen until a clinician
-  marks it discussed: the safe side. Until these images are live,
+  marks it discussed: the safe side. This holds for lab results only: a
+  diagnosis or a medicine has no such mark, so its list is kept narrow.
+  Until these images are live,
   `LAB_REQUEST_NAME_ONLY_ENABLED` stays off; Ola asked on 7 Dec 2026 to
   keep it off until her new rules are released and the website's "Use as
   written" flow has passed her review.
@@ -2550,12 +2603,15 @@ facility, newest first. `limit` is 1-50, default 20.
   null`.
 - The patient record chat's sensitive-diagnosis check is split already. It
   needs no migration and does not depend on `DIAGNOSIS_NAME_ONLY_ENABLED`
-  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`; the ranges are listed in
+  (`patient-evidence.policy.ts:852-853,942-981,1037-1041,1075-1076`; the ranges are listed in
   Wave 0 R-1 of `INTERFACE_CONTRACT.md`):
-  - The ICD-10 pattern runs exactly as before for every code system
-    containing "ICD", so nothing hidden before is shown.
-  - A table of ICD-11 ranges also runs for every code system containing
-    "ICD", whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`,
+  - The ICD-10 pattern runs for every code system containing "ICD", and for
+    ICD-10's and ICD-10-CM's OIDs (`2.16.840.1.113883.6.3`,
+    `2.16.840.1.113883.6.90`, plain or as `urn:oid:`), on the code less any
+    spaces around it. R-1 lists its groups; the private items among them are
+    also described under ORD-7, "Privacy gate".
+  - A table of ICD-11 ranges also runs for every one of those code systems,
+    whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`,
     `ICD`, a WHO URI), on each part of the code in ICD-11 form: HIV, viral
     hepatitis, sexually transmitted infections, neoplasms, mental and
     behavioural disorders, and pregnancy. The label is free text, so an
@@ -2566,8 +2622,8 @@ facility, newest first. `limit` is 1-50, default 20.
     extension codes (X...) are ignored. **Draft:** the clinical lead confirms its code
     ranges before release (owner decision Q124 A sign-off; Ola's decision 5
     on #258). The central nervous system group is marked uncertain, and the
-    haematopoietic and moved-out-of-chapter-06 groups need the lead's choice;
-    R-1 lists the codes it hides whose ICD-10 codes are shown today.
+    moved-out-of-chapter-06 group needs the lead's choice; R-1 lists the
+    codes to decide.
   - The name check stays for every code system, and it is what still hides
     a name-only diagnosis.
 - While the setting is off, the routes behave exactly as today.

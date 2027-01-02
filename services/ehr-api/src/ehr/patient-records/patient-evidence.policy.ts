@@ -57,9 +57,9 @@ const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version'
  * chat outright: hiding is the safe direction. The list is a default for Ola
  * to approve (D7, D10). Fragments use only syntax that means the same in a
  * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], [^], ?, *, +,
- * {m,n}, |, (?:), and one look-ahead, (?!ydophila)), so the SQL filter and
- * this policy agree. The condition and medicine lists, read only here, keep
- * to the same syntax. They never contain a quote or a backslash. Every
+ * {m,n}, |, (?:), ^ and $ for a whole name, and one look-ahead,
+ * (?!ydophila)), so the SQL filter and this policy agree. The condition and
+ * medicine lists, read only here, keep to the same syntax. They never contain a quote or a backslash. Every
  * character is ASCII but the accented letters and combining marks of
  * kanjamau and kogboogun (anyAccents, Ola's calls for round 2), written in
  * both cases so a PostgreSQL database reads them as JavaScript does under any
@@ -363,6 +363,9 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // "does not hear medicine": gbó, then oògùn). Kanjamau is not split ("Kan jamau" is shown).
   `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
   `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`,
+  // The private items (28 Dec 2026), in tests and diagnoses: papillomavirus without "human", and Mycoplasma genitalium
+  // ("M. genitalium"). Its short form "MGen" is a test word only (below).
+  'papilloma[^a-z0-9]*vir[a-z]*', 'genitalium',
   // The initialisms above in every form ("H.I.V", "C.D.4", "H-I-V1", "V D R L"): initialismForm.
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
 ] as const;
@@ -536,6 +539,37 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', 'pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
   'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
   'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
+  // The private items (28 Dec 2026), test words only: in a diagnosis the same words are ordinary ones ("Allergy to
+  // opiates", "Trisomy 21", "Down syndrome", "Bone marrow suppression"), and a prescription is judged by the medicine
+  // list alone. "MGen" and "M. gen" (Mycoplasma genitalium).
+  'm[^a-z0-9]*gen',
+  // Drug screens by one drug's name alone ("Opiates", "Morphine, urine", "Cannabinoids (THC)", "Cocaine metabolite
+  // (benzoylecgonine)"); a drug panel only as the whole name ("Drug panel", "10-drug panel", "Drug panel 10"), of urine,
+  // or of illicit or recreational drugs; and urine for drugs. A drug panel for tuberculosis and urine for drug
+  // susceptibility are ordinary tests ("Second-line drug panel", "Drug panel: rifampicin sensitive", "Urine for drug
+  // sensitivity") and are not matched.
+  '^(?:[0-9]+[^a-z0-9]*)?drugs?[^a-z0-9]*panels?[^a-z0-9]*(?:[0-9]+[^a-z0-9]*)?$',
+  'drugs?[^a-z0-9]*panels?[^a-z0-9]*(?:[0-9]+[^a-z0-9]*)?urine', '(?:illicit|recreational)[^a-z0-9]*drugs?[^a-z0-9]*panels?', 'urine[^a-z0-9]*for[^a-z0-9]*drug(?:s|$)',
+  'benzodiazepines?', 'opiates?', 'cannabi[a-z]*', 'thc', 'amphetamines?', 'cocaine', 'benzoylecgonine', 'morphine', 'methadone',
+  'buprenorphine', 'fentanyl', 'barbiturates?', 'mdma', 'ecstasy', 'ketamine',
+  // Prenatal and chromosome screening: non-invasive prenatal testing written out, cell-free (fetal) DNA ("cfDNA",
+  // "cffDNA"), a trisomy or aneuploidy screen, a Down syndrome screen, risk or test, double (or dual), triple and
+  // quadruple markers, a triple screen, the Harmony test, and nuchal translucency by its measurement or scan ("NT scan"),
+  // not "nuchal" alone, which is also the back of the neck ("Nuchal rigidity", "Swab, nuchal abscess").
+  'non[^a-z0-9]*invasive[^a-z0-9]*pre[^a-z0-9]*natal', 'cell[^a-z0-9]*free[^a-z0-9]*(?:fo?etal[^a-z0-9]*)?dna', 'cff?[^a-z0-9]*dna',
+  'trisom[a-z]*', 'aneuploid[a-z]*', 'down[^a-z0-9]*(?:s[^a-z0-9]*)?syndrome[^a-z0-9]*(?:screen[a-z]*|risk|tests?)',
+  '(?:quad(?:ruple)?|double|dual)[^a-z0-9]*markers?', 'triple[^a-z0-9]*(?:screen[a-z]*|markers?)', 'harmony[^a-z0-9]*(?:tests?|prenatal|screen[a-z]*)',
+  'nuchal[^a-z0-9]*(?:translucen[a-z]*|thickness|folds?|scans?|screen[a-z]*|measurements?)', 'nt[^a-z0-9]*scans?',
+  // Bone marrow procedures beyond those of the shared list: a marrow aspirate or aspiration, a bone marrow (or BM)
+  // examination. Never "marrow" alone, which is also a specimen.
+  'marrow[^a-z0-9]*aspirat[a-z]*', '(?:bone[^a-z0-9]*marrow|bm)[^a-z0-9]*exam[a-z]*',
+  // Questionnaires on memory and alcohol: MMSE and the mini-mental state examination, AUDIT-C, AUDIT by its full name,
+  // and AUDIT or CAGE beside questionnaire, score or screen ("AUDIT score", "CAGE total score", "Total score [AUDIT]"),
+  // as alone both are ordinary words ("Clinical audit", "Rib cage X-ray"). AUDIT-C takes one mark at most, so "Audit: C.
+  // difficile" is not read as it.
+  'mmse', 'mini[^a-z0-9]*mental[a-z]*', 'audit[^a-z0-9]?c',
+  '(?:audit|cage)[^a-z0-9]*(?:total[^a-z0-9]*)?(?:questionnaires?|scores?|screen[a-z]*)', 'total[^a-z0-9]*scores?[^a-z0-9]*(?:audit|cage)',
+  'alcohol[^a-z0-9]*use[^a-z0-9]*disorders?[^a-z0-9]*identification',
   // The initialisms above in every form.
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ] as const;
@@ -548,13 +582,23 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
  * PSA (2857-1, 35741-8), AFP (1834-1, 19176-1), CEA (2039-6), CA-125 (10334-1);
  * HIV 1+2 Ab and HIV 1 Ab by other methods (7918-6, 29893-5, 31201-7, 5221-7),
  * HIV 1 RNA viral load by other methods (10351-5, 25836-8), hCG in serum
- * (2118-8, 19080-2). Identical to SENSITIVE_LOINC_CODES in lab-api's
+ * (2118-8, 19080-2). The private items (28 Dec 2026), each code and its
+ * meaning checked in the National Library of Medicine's LOINC table: high-risk
+ * HPV DNA in the cervix (21440-3, 30167-1), HCV RNA (11259-9) and HCV RNA
+ * viral load (11011-4), ethanol in blood (5640-8) and in serum or plasma
+ * (5643-2), the MMSE (72107-6), and the AUDIT and AUDIT-C total scores
+ * (75624-7, 75626-2). The laboratory counter's codes (2 Jan 2027), checked in
+ * the same table: HIV 1+2 Ab by rapid test (80387-4), syphilis by VDRL
+ * (5292-8), by haemagglutination (8041-6) and by rapid test (106936-8), and the
+ * haemoglobin genotype by electrophoresis (49316-3). Identical to SENSITIVE_LOINC_CODES in lab-api's
  * patient-results.service.ts.
  */
 export const SENSITIVE_LOINC_CODES = [
   '75622-1', '56888-1', '7917-8', '68961-2', '20447-9', '24467-3', '5196-1', '5195-3', '16128-1', '13955-0',
   '2106-3', '21198-7', '2119-6', '2857-1', '35741-8', '1834-1', '19176-1', '2039-6', '10334-1',
   '7918-6', '29893-5', '31201-7', '5221-7', '10351-5', '25836-8', '2118-8', '19080-2',
+  '21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2',
+  '80387-4', '5292-8', '8041-6', '106936-8', '49316-3',
 ] as const;
 /** LOINC as a code system: its name or URL ("http://loinc.org"), or its OID (2.16.840.1.113883.6.1, also as "urn:oid:..."). Same in SQL and JS. */
 export const LOINC_SYSTEM_SQL_PATTERN = '(loinc|(^|[^0-9.])2[.]16[.]840[.]1[.]113883[.]6[.]1($|[^0-9.]))';
@@ -581,6 +625,10 @@ export const SENSITIVE_CONDITION_INITIALISMS = ['rvd', 'rvi', 'plwha', 'plhiv', 
  * renal failure", "Ca/bone"; Ola's fifth list). With spaces or hyphens only, every site is read ("Ca renal").
  */
 const CANCER_SITES_AFTER_MARKS = CANCER_SITES.split('|').filter(site => !['renal', 'kidney', 'bone', 'liver'].includes(site)).join('|');
+/** An overdose (or "over-dose"), a poisoning or an ingestion, read in a diagnosis only beside DELIBERATELY. */
+const OVERDOSE = '(?:over[^a-z0-9]?dos[a-z]*|poison[a-z]*|ingest[a-z]*)';
+/** What is said of one after it: deliberate(ly), intentional(ly), or with (clear) intent. */
+const DELIBERATELY = '(?:(?:deliberate|intentional)(?:ly)?|with[^a-z0-9]+(?:(?:an?|the|clear)[^a-z0-9]+){0,2}intent(?:ion)?)';
 /*
  * Where a condition's name has two or more words, any run of marks that are
  * not letters or digits may set them apart, or none, as in the test list
@@ -666,6 +714,58 @@ export const SENSITIVE_CONDITION_FRAGMENTS = [
   // (a dot after "Ca" too), or one to three other marks for the sites where Ca is not calcium (above).
   `ca[.]?(?:[ -]+of(?:[ -]+the)?)?[ -]+(?:${CANCER_SITES})`, `ca[^a-z0-9]{1,3}(?:${CANCER_SITES_AFTER_MARKS})`,
   `(?:${CANCER_SITES})[ -]+ca`,
+  // The private items (28 Dec 2026): the groups SENSITIVE_ICD10 lists under them, by their names too, whatever the code
+  // system. Neoplasms of uncertain behaviour (D37-D48) named without "neoplasm": polycythaemia (rubra) vera,
+  // myeloproliferative, essential (haemorrhagic) or primary thrombocythaemia or thrombocytosis, refractory anaemia with
+  // or without ring sideroblasts, with excess of blasts or with multi-lineage dysplasia (D46), (osteo)myelofibrosis,
+  // myelosclerosis, monoclonal gammopathy and MGUS, mastocytosis, an invasive mole (D39.2). Not "Polycythaemia",
+  // "Thrombocytosis" or "Refractory iron deficiency anaemia".
+  'polycyth[a-z]*[^a-z0-9]*(?:rubra[^a-z0-9]*)?vera', 'myeloproliferat[a-z]*',
+  '(?:essential|primary)[^a-z0-9]*(?:ha?emorrhagic[^a-z0-9]*)?thrombocyt(?:h|os)[a-z]*',
+  'refractory[^a-z0-9]*ana?emia[^a-z0-9]*with(?:out)?[^a-z0-9]*(?:excess|ring|multi)[a-z]*', 'invasive[^a-z0-9]*moles?',
+  '(?:osteo)?myelofibros[a-z]*', 'myeloscleros[a-z]*', 'monoclonal[^a-z0-9]*gammopath[a-z]*', 'mgus', 'mastocyt[a-z]*',
+  // Self-harm (X60-X84, Z91.5): deliberate or intentional self-..., self-poisoning, self-inflicted, self-injury,
+  // self-mutilation, parasuicide, attempted hanging. An overdose (or "over-dose"), a poisoning or an ingestion only when
+  // it is said to be deliberate or intentional, up to six words before it or eight after it, or taken with intent
+  // ("Intentionally took a paracetamol overdose", "Overdose of paracetamol and diazepam, deliberate", "Overdose with clear
+  // intent", "Intentional ingestion of bleach"); and "OD" (which is also the right eye and once a day) with two or three
+  // words between. Never one of these words alone, or an accidental or non-intentional one (unintentional, below).
+  'deliberate[^a-z0-9]*self', 'intentional[^a-z0-9]*self', 'self[^a-z0-9]*poison[a-z]*', 'self[^a-z0-9]*inflict[a-z]*', 'self[^a-z0-9]*injur[a-z]*',
+  'self[^a-z0-9]*mutilat[a-z]*', 'parasuicid[a-z]*', 'attempted[^a-z0-9]*hanging',
+  `(?:deliberate|intentional)(?:ly)?(?:[^a-z0-9]+[a-z0-9]+){0,6}[^a-z0-9]+${OVERDOSE}`,
+  `${OVERDOSE}(?:[^a-z0-9]+[a-z0-9]+){0,8}[^a-z0-9]+${DELIBERATELY}`,
+  '(?:deliberate|intentional)(?:ly)?(?:[^a-z0-9]+[a-z0-9]+){0,2}[^a-z0-9]+od', `od(?:[^a-z0-9]+[a-z0-9]+){0,3}[^a-z0-9]+${DELIBERATELY}`,
+  // Abuse, neglect and maltreatment (T74, Y05-Y07), in either word order ("Abuse of a child", "Neglected child"), and a
+  // non-accidental injury; sexual and psychological abuse, and the violence words, are read above. Battered or battering
+  // only beside a person or "syndrome", abandonment only with neglect or of a child, and torture as a word of its own, so
+  // "Tortuous aorta", "Unilateral neglect", "Neglected wound" and "Treatment abandonment" are not matched.
+  '(?:physical|emotional|verbal|child|elder|domestic|spousal|spouse|partner|wife)[^a-z0-9]*abuse', 'maltreat[a-z]*',
+  '(?:child|elder)[^a-z0-9]*neglect',
+  '(?:abuse|neglect)[^a-z0-9]*of[^a-z0-9]*(?:an?[^a-z0-9]*|the[^a-z0-9]*)?(?:child(?:ren)?|elder|spouse|partner|wife)',
+  '(?:physically|emotionally|verbally)[^a-z0-9]*abused', 'abused[^a-z0-9]*(?:child(?:ren)?|elder|spouse|partner|wife|wom[ae]n)', 'neglected[^a-z0-9]*(?:child(?:ren)?|elder)',
+  'non[^a-z0-9]*accidental[^a-z0-9]*(?:injur[a-z]*|trauma)', '(?:child|baby|infant|neonatal|newborn)[^a-z0-9]*abandonment',
+  'abandonment[^a-z0-9]*of[^a-z0-9]*(?:an?[^a-z0-9]*|the[^a-z0-9]*)?(?:child|baby|infant|neonate|newborn)',
+  'battered[^a-z0-9]*(?:child|baby|wife|wom[ae]n|partner|spouse|person|syndrome)', '(?:child|baby|wife|partner|spouse)[^a-z0-9]*battering',
+  'neglect[^a-z0-9]*(?:or|and)[^a-z0-9]*abandonment', 'abandoned[^a-z0-9]*(?:child|baby|infant|neonate|newborn)', 'tortured?',
+  // Sexually transmitted before any word, and contact with an STI (Z20.2), whose ICD-10 title says "a predominantly
+  // sexual mode of transmission".
+  'sexually[^a-z0-9]*transmitted', 'sexual[^a-z0-9]*mode[^a-z0-9]*of[^a-z0-9]*transmission',
+  // Contraception (Z30), as a diagnosis: family planning (and "FP" before counselling, clinic or visit), birth control,
+  // child spacing, sterilisation, tubal ligation (BTL), vasectomy, menstrual extraction or regulation, the intrauterine
+  // device (IUCD, IUD, Copper T), and the implants and injections family-planning clinics record by name. "Tubal
+  // occlusion" is not matched by itself: it is mostly a finding in infertility, and one done as sterilisation or
+  // contraception is matched by those words. An ordinary contraceptive prescribed as a medicine is judged by the medicine
+  // list, which names emergency contraception only.
+  'contracept[a-z]*', 'family[^a-z0-9]*planning', 'fp[^a-z0-9]*(?:counsel[a-z]*|clinic|visit)', 'birth[^a-z0-9]*control',
+  'child(?:birth)?[^a-z0-9]*spacing', 'sterili[sz]ation', 'tubal[^a-z0-9]*ligation', 'btl', 'vasectom[a-z]*',
+  'menstrual[^a-z0-9]*(?:regulation|extraction)', 'copper[^a-z0-9]*t', 'iucds?', 'iuds?', 'intra[^a-z0-9]*uterine[^a-z0-9]*devices?', 'implanon', 'nexplanon', 'jadelle', 'depo[^a-z0-9]*provera',
+  'sayana[^a-z0-9]*press', 'dmpa', 'noristerat',
+  // Outcome of delivery (Z37) and postnatal care (Z39): a normal or vaginal delivery (SVD is above), care immediately
+  // after delivery, live birth, liveborn, stillborn, and lactating only of a mother or in "care of lactating", so
+  // "Lactation mastitis", "Lactating adenoma" and "Delayed delivery of oxygen" are not matched.
+  '(?:normal|vaginal)[^a-z0-9]*deliver(?:y|ies)', 'immediately[^a-z0-9]*after[^a-z0-9]*delivery', 'delivery[^a-z0-9]*outcome',
+  'outcome[^a-z0-9]*of[^a-z0-9]*delivery', 'live[^a-z0-9]*births?', 'live[^a-z0-9]*born', 'still[^a-z0-9]*born',
+  'lactating[^a-z0-9]*mothers?', 'care[^a-z0-9]*of[^a-z0-9]*lactating',
   // The condition list's own initialisms in every form ("R.V.D.", "R-V-D", "P-T-S-D"), made as the test list's are.
   ...SENSITIVE_CONDITION_INITIALISMS.map(initialismForm),
 ] as const;
@@ -714,9 +814,49 @@ export const SENSITIVE_MEDICINE_FRAGMENTS = [
   'complera', 'eviplera', 'isentress', 'prezista', 'reyataz', 'edurant', 'sustiva', 'stocrin', 'viramune', 'retrovir', 'kivexa',
   'epzicom', 'trizivir', 'sunlenca', 'yeztugo',
   'dapivirine', 'sof[^a-z0-9]*(?:dac|vel)',
+  // The private items (28 Dec 2026), generic names then brands. A medicine is judged by its name alone, whatever it is
+  // given for. More hepatitis B and C antivirals, and the pairs Sof/DCV and Sof/LDV:
+  'boceprevir', 'telaprevir', 'dasabuvir', 'ombitasvir', 'paritaprevir', 'sof[^a-z0-9]*(?:dcv|ldv)',
+  'hepsera', 'sebivo', 'tyzeka', 'myhep[a-z]*', 'hepcinat[a-z]*', 'velpanat', 'natdac', 'sofovir', 'hepcvir[a-z]*', 'ledifos', 'daklinza',
+  'olysio', 'viekira[a-z]*',
+  // Hormonal cancer treatment. Not letrozole (Femara), which is also given to help a woman conceive (the clinical lead's answer of 2 Jan 2027):
+  'tamoxifen', 'anastrozole', 'exemestane', 'fulvestrant', 'goserelin', 'leuprorelin', 'leuprolide', 'triptorelin', 'degarelix',
+  'bicalutamide', 'flutamide', 'abiraterone', 'enzalutamide',
+  'nolvadex', 'arimidex', 'aromasin', 'faslodex', 'zoladex', 'lupron[a-z]*', 'eligard', 'decapeptyl', 'trelstar', 'firmagon',
+  'casodex', 'zytiga', 'xtandi',
+  // Cancer chemotherapy, then targeted medicines and antibodies. Not methotrexate, hydroxyurea or rituximab, which are
+  // also given for rheumatoid arthritis, sickle cell disease and autoimmune disease; nor cyclophosphamide (Endoxan,
+  // Cytoxan), for lupus and kidney disease, and bevacizumab (Avastin), for eye disease (the clinical lead's answer of
+  // 2 Jan 2027). 5-FU takes one mark at most.
+  'chemotherap[a-z]*', 'cytotoxic', 'ifosfamide', 'chlorambucil', 'melphalan', 'doxorubicin', 'epirubicin', 'daunorubicin',
+  'adriamycin', 'cisplatin', 'carboplatin', 'oxaliplatin', 'paclitaxel', 'docetaxel', 'fluorouracil', '5[^a-z0-9]?fu', 'capecitabine',
+  'gemcitabine', 'cytarabine', 'pemetrexed', 'vincristine', 'vinblastine', 'vinorelbine', 'etoposide', 'bleomycin', 'dacarbazine',
+  'temozolomide', 'irinotecan',
+  'eloxatin', 'taxol', 'taxotere', 'xeloda', 'gemzar', 'alimta', 'oncovin', 'navelbine', 'temodal', 'campto', 'camptosar',
+  'imatinib', 'nilotinib', 'dasatinib', 'erlotinib', 'gefitinib', 'sunitinib', 'sorafenib', 'lapatinib', 'bortezomib', 'lenalidomide',
+  'trastuzumab', 'pertuzumab', 'cetuximab', 'panitumumab', 'pembrolizumab', 'nivolumab', 'ipilimumab', 'atezolizumab',
+  'durvalumab', 'daratumumab', 'obinutuzumab', 'brentuximab',
+  'glivec', 'gleevec', 'tasigna', 'sprycel', 'tarceva', 'iressa', 'velcade', 'revlimid', 'herceptin', 'kadcyla', 'perjeta',
+  'erbitux', 'keytruda', 'opdivo',
+  // Opioid and alcohol dependence treatment (not tramadol, codeine or morphine, which are given for pain):
+  'methadone', 'buprenorphine', 'naltrexone', 'disulfiram', 'acamprosate', 'nalmefene', 'suboxone', 'subutex', 'antabuse', 'campral', 'selincro',
+  // Misoprostol and mifepristone, their brands and combination packs:
+  'misoprostol', 'mifepristone', 'cytotec', 'misoclear', 'mifeprin', 'mifegest[a-z]*', 'mifepak', 'mariprist', 'evabon', 'medabon',
+  'mtp[^a-z0-9]*kit',
+  // Emergency contraception by name: ulipristal, "emergency contraceptive", "emergency pill", "morning-after pill" and
+  // the brands; not levonorgestrel, which is also an ordinary contraceptive. Plan B takes one mark at most, and is not
+  // read beside oral rehydration (ordinaryMedicineWords, below).
+  'ulipristal', 'emergency[^a-z0-9]*(?:contracept[a-z]*|pills?)', 'morning[^a-z0-9]*after[^a-z0-9]*pills?', 'post[^a-z0-9]?pill?',
+  'ella[^a-z0-9]*one', 'postinor[0-9]*', 'levonelle', 'norlevo', 'plan[^a-z0-9]?b', 'pregnon', 'escapelle', 'next[^a-z0-9]*choice',
 ] as const;
-/** ICD-10: HIV (B20-B24, Z21, R75), viral hepatitis (B15-B19), STIs (A50-A64), neoplasms (C, D00-D09), mental health (F), pregnancy (O, Z32-Z36). */
-const SENSITIVE_ICD10 = /^(?:B2[0-4]|Z21|R75|B1[5-9]|A5\d|A6[0-4]|C\d\d|D0\d|F\d\d|O\d\d|Z3[2-6])/i;
+/**
+ * ICD-10: HIV (B20-B24, Z21, R75), viral hepatitis (B15-B19), STIs (A50-A64), neoplasms (C, D00-D09), mental health (F), pregnancy (O, Z32-Z36);
+ * and the private items (28 Dec 2026): neoplasms of uncertain behaviour (D37-D48), intentional self-harm (X60-X84, history Z91.5), abuse and
+ * maltreatment (T74, Y05-Y07), contact with an STI (Z20.2) or HIV (Z20.6), HIV screening (Z11.4) and counselling (Z71.7), hepatitis
+ * carriage (Z22.5), contraception (Z30), outcome of delivery (Z37) and postnatal care (Z39). A code is read with or without its dot.
+ */
+const SENSITIVE_ICD10 =
+  /^(?:B2[0-4]|Z21|R75|B1[5-9]|A5\d|A6[0-4]|C\d\d|D0\d|D3[7-9]|D4[0-8]|F\d\d|O\d\d|Z3[02-79]|X[67]\d|X8[0-4]|T74|Y0[5-7]|Z11\.?4|Z20\.?[26]|Z22\.?5|Z71\.?7|Z91\.?5)/i;
 
 const jsPattern = (fragments: readonly string[]) => new RegExp(`(?<![a-z0-9])(?:${fragments.join('|')})(?![a-z0-9])`, 'i');
 /** The PostgreSQL ARE form of the sensitive test list, for `!~*` in patient-only SQL. */
@@ -735,6 +875,38 @@ const SENSITIVE_RANGE = jsPattern(SENSITIVE_RANGE_FRAGMENTS);
 const SENSITIVE_CONDITION = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_CONDITION_FRAGMENTS]);
 const SENSITIVE_MEDICINE = jsPattern(SENSITIVE_MEDICINE_FRAGMENTS);
 const text = (value: unknown) => typeof value === 'string' ? value : '';
+/**
+ * Intentional or deliberate said not to be so: after "non" or "un" ("Non-intentional overdose"), or after no, not, never,
+ * neither, nor, "rather than" or "unlikely", with a few small words between ("Not a deliberate overdose", "Overdose, not
+ * thought to be intentional"). Only spaces or one hyphen may join the words: across any other mark or a line break "no" is
+ * the end of something else ("Accidental: no. Deliberate: yes", "Accidental? No, deliberate").
+ */
+const NOT_DELIBERATE = new RegExp('\\b(?:(?:non|un)(?: +|[\\u2010\\u2011-])?|(?:no|not|never|neither|nor|rather +than|unlikely)(?: +|[\\u2010\\u2011-])'
+  + '(?:(?:an?|any|the|to|be|been|thought|considered|believed|felt|said|evidence|of) +){0,5})(?:intentional|deliberate)(?:ly)?\\b', 'gi');
+/** Intent said to be absent or not known ("Overdose, not with intent", "Overdose with intent unknown"), as the last words of a phrase. */
+const NO_KNOWN_INTENT = /\b(?:not +with(?: +any)? +intent(?:ion)?|with +intent(?:ion)? +(?:unknown|undetermined|unclear|uncertain|not +(?:known|clear)))(?= *(?:$|[^a-z0-9 ]))/gi;
+/** A name that begins with an accidental overdose, taken with intent to relieve or treat something: still an accident. */
+const ACCIDENTAL_TO_TREAT = new RegExp('^((?:acute +)?(?:accidental|unintentional|inadvertent)(?:ly)?(?: +[a-z0-9]+){0,3} +over[ -]?dos[a-z]*) +with +(?:the +)?'
+  + '(?=intent(?:ion)? +(?:to|of) +(?:reliev|treat|eas|control|manag|reduc|sleep))', 'i');
+/** The three above read as "unintentional" and "without", so an accident is not taken for self-harm. */
+const unintentional = (name: string) => name.replace(NOT_DELIBERATE, 'unintentional').replace(NO_KNOWN_INTENT, 'without intent')
+  .replace(ACCIDENTAL_TO_TREAT, '$1 without ');
+const isSensitiveCondition = (name: unknown) => SENSITIVE_CONDITION.test(unintentional(text(name).trim()));
+/**
+ * Two words of the medicine list that are also ordinary care, taken out before the name is read, so any listed medicine
+ * beside them still counts: chemotherapy said to be for tuberculosis, short-course or preventive ("Anti-TB chemotherapy",
+ * "Preventive chemotherapy with praziquantel"), and "Plan B" beside oral rehydration, the plan for treating dehydration
+ * ("ORS Plan B").
+ */
+const OTHER_CHEMOTHERAPY = new RegExp('\\b(?:(?:anti)?(?:tb|tubercul[a-z]*)|short[^a-z0-9]*course|preventive)[^a-z0-9]+chemotherap[a-z]*'
+  + '|\\bchemotherap[a-z]*[^a-z0-9]+(?:for|of)[^a-z0-9]+(?:tb|tubercul[a-z]*)\\b', 'gi');
+const REHYDRATION = /\b(?:ors|rehydrat[a-z]*|dehydrat[a-z]*)\b/i;
+const PLAN_B = /\bplan[^a-z0-9]?b\b/gi;
+const ordinaryMedicineWords = (name: string) => {
+  const read = name.replace(OTHER_CHEMOTHERAPY, ' ');
+  return REHYDRATION.test(read) ? read.replace(PLAN_B, ' ') : read;
+};
+const isSensitiveMedicine = (name: unknown) => SENSITIVE_MEDICINE.test(ordinaryMedicineWords(text(name)));
 const LOINC_CODES = new Set<string>(SENSITIVE_LOINC_CODES);
 const LOINC_SYSTEM = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
 /**
@@ -749,7 +921,9 @@ export function isSensitiveTest(name: unknown, code?: unknown, codeSystem?: unkn
 }
 
 /*
- * ICD-11 (MMS, release 2026-01): the groups SENSITIVE_ICD10 hides, as a table of WHO codes and ranges.
+ * ICD-11 (MMS, release 2026-01): HIV, viral hepatitis, sexually transmitted infections, neoplasms, mental health and
+ * pregnancy, the groups SENSITIVE_ICD10 begins with, as a table of WHO codes and ranges. The groups of the private items
+ * are not in it by code, except D45-D47, which lie inside its haematopoietic block; they are read by name.
  * DRAFT, waiting for the clinical lead: Health ID's named clinical lead confirms these ranges before release
  * (owner decision Q124 A sign-off; Ola's decision 5 on #258). They were read from WHO's 2026-01 release files:
  * the tabular list, the simple tabulation and the 10-to-11 and 11-to-10 maps
@@ -765,7 +939,7 @@ export function isSensitiveTest(name: unknown, code?: unknown, codeSystem?: unkn
  */
 export interface Icd11SensitiveGroup {
   readonly group: string;
-  /** The ICD-10 codes SENSITIVE_ICD10 hides for the same group. */
+  /** The ICD-10 codes of the same group in SENSITIVE_ICD10. */
   readonly icd10: string;
   readonly codes: readonly string[];
   readonly exactly?: readonly string[];
@@ -781,10 +955,10 @@ export const SENSITIVE_ICD11_GROUPS: readonly Icd11SensitiveGroup[] = [
   { group: 'Predominantly sexually transmitted infections', icd10: 'A50-A64', codes: ['1A60-1A9Z'] },
   { group: 'Malignant neoplasms, except of lymphoid, haematopoietic or central nervous system tissues',
     icd10: 'C00-C69, C73-C80, C97', codes: ['2B50-2E2Z'] },
-  // Likely: the whole block, which also holds what ICD-10 files under D45-D47 (polycythaemia vera, myelodysplastic
-  // syndromes, MGUS...). Matching ICD-10 exactly would take those codes out; the clinical lead decides. The groups
-  // below hide more codes whose only ICD-10 codes in WHO's 11-to-10 map are shown today; each is named at its group.
-  { group: 'Neoplasms of haematopoietic or lymphoid tissues', icd10: 'C81-C96', codes: ['2A20-2B3Z'] },
+  // The whole block, which also holds what ICD-10 files under D45-D47 (polycythaemia vera, myelodysplastic syndromes,
+  // MGUS...): both lists have them. The groups below hold more codes whose only ICD-10 codes in WHO's 11-to-10 map are
+  // not in SENSITIVE_ICD10; each is named at its group.
+  { group: 'Neoplasms of haematopoietic or lymphoid tissues', icd10: 'C81-C96, D45-D47', codes: ['2A20-2B3Z'] },
   // Uncertain: an ICD-11 stem code does not tell a malignant central nervous system tumour from a benign one
   // (C71, D33.0 and D43.0 all map to 2A00.5), so the block is hidden less 2A02.3 and 2A02.4. It still hides codes
   // that WHO maps back only to benign D33 codes, shown in ICD-10: 2A00.21 (mixed neuronal-glial tumours, D33.2) and
@@ -823,11 +997,17 @@ const ICD11_STEM = /^([1-9A-HJ-NP-Z][A-HJ-NP-Z][0-9][0-9A-HJ-NP-Z])\.?([0-9A-HJ-
 const ICD10_SYSTEM = /icd[ ._-]*10(?![0-9])|id\.who\.int\/icd\/release\/10(?![0-9])/i;
 const ICD11_SYSTEM = /icd[ ._-]*(?:10[ ._-]*\/[ ._-]*)?11(?![0-9])|id\.who\.int\/icd\/(?:release\/11(?![0-9])|entity)/i;
 /**
- * Which ICD a diagnosis code system names: 'icd10', 'icd11', 'icd' when it says only "ICD" (or names both, or
- * another revision), or null when it does not contain "ICD" (SNOMED CT, local codes), the same test as before.
+ * ICD-10's OID (2.16.840.1.113883.6.3) or ICD-10-CM's (2.16.840.1.113883.6.90), plain or as "urn:oid:...", with its
+ * ends checked as LOINC_SYSTEM_SQL_PATTERN checks LOINC's.
+ */
+const ICD10_OID = /(?:^|[^0-9.])2[.]16[.]840[.]1[.]113883[.]6[.](?:3|90)(?:$|[^0-9.])/;
+/**
+ * Which ICD a diagnosis code system names: 'icd10' (by name, URI or OID), 'icd11', 'icd' when it says only "ICD" (or
+ * names both, or another revision), or null when it is no ICD-10 OID and does not contain "ICD" (SNOMED CT, local codes).
  */
 export function icdRevision(codeSystem: unknown): 'icd10' | 'icd11' | 'icd' | null {
   const system = text(codeSystem);
+  if (ICD10_OID.test(system)) return 'icd10';
   if (!/icd/i.test(system)) return null;
   const ten = ICD10_SYSTEM.test(system), eleven = ICD11_SYSTEM.test(system);
   return ten === eleven ? 'icd' : ten ? 'icd10' : 'icd11';
@@ -853,17 +1033,16 @@ const inGroup = (stem: string, group: Icd11SensitiveGroup) =>
   (group.codes.some(entry => covers(entry, stem)) || (group.exactly ?? []).includes(stem))
   && !(group.except ?? []).some(entry => covers(entry, stem));
 /**
- * Whether a diagnosis is sensitive by its code. Both checks run for every code system containing "ICD", whichever
+ * Whether a diagnosis is sensitive by its code. Both checks run for every code system icdRevision knows, whichever
  * revision it names, since the label is free text and often wrong (the staff forms suggest "ICD-10"). The ICD-10
- * check runs exactly as before, on the code as stored, so nothing hidden before is shown now. The ICD-11 table runs
- * on each stem in ICD-11 form. That form has a letter second; every WHO ICD-10, ICD-10-CM and ICD-9 code has a
- * digit second, so no ICD-10 result changes (only an ICD-10-PCS procedure code of section 6A, not a diagnosis,
- * would read as chapter 06 and be hidden, the safe direction). A code in neither form is not sensitive by code;
- * the display text is still checked.
+ * check reads the start of the code, less any spaces around it. The ICD-11 table runs on each stem in ICD-11 form.
+ * That form has a letter second; every WHO ICD-10, ICD-10-CM and ICD-9 code has a digit second, so no ICD-10 result
+ * changes (only an ICD-10-PCS procedure code of section 6A, not a diagnosis, would read as chapter 06 and be hidden,
+ * the safe direction). A code in neither form is not sensitive by code; the display text is still checked.
  */
 export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): boolean {
   if (!icdRevision(codeSystem)) return false;
-  return SENSITIVE_ICD10.test(text(code))
+  return SENSITIVE_ICD10.test(text(code).trim())
     || icd11Stems(code).some(stem => SENSITIVE_ICD11_GROUPS.some(group => inGroup(stem, group)));
 }
 
@@ -899,9 +1078,9 @@ function sensitive(record: Evidence): boolean {
       || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange));
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
-    case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
+    case 'diagnosis': return isSensitiveCondition(f.condition) || isSensitiveCondition(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
-    case 'prescription': return SENSITIVE_MEDICINE.test(text(f.medication)) || SENSITIVE_MEDICINE.test(record.title);
+    case 'prescription': return isSensitiveMedicine(f.medication) || isSensitiveMedicine(record.title);
     default: return false;
   }
 }

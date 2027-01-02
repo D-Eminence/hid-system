@@ -15,7 +15,7 @@ const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3
 // `patientId` (for the audit row only) and `fromMergedRecord`. Since the laboratory can withdraw a result, a withdrawal
 // of any version leaves the result out, not only one of the current version. Nothing else in the text changed.
 const STAFF_LAB_QUERY_SHA256 = '4cca7191b9925ccad85744156b75051488593d386ab6db4ac80f64e1da272776';
-const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
+const LOINC_SHA256 = 'e0086ff76b9142f9d3fcd53612e898a79ba8ae8ba070849fb72408b30897961a';
 
 describe('Lab result queries for the patient and the staff chat (A6)', () => {
   it('keeps the staff query exactly as it is, with the correction reason', () => {
@@ -25,9 +25,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('1f0488d03454c20432769257efb661bc473d570c9ef8cdd8ca085bd4d0161533');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('9bd721d0fd1a506a9ed257f5ddf33978ef0b4211d6c76d9791db4a4c87511015');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -816,6 +816,42 @@ describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api
         .map(form => word.slice(0, i) + form + word.slice(i + 1))));
     expect(names.length).toBeGreaterThan(900);
     expect(names.flatMap(name => [name, name.normalize('NFD')]).filter(name => !re.test(name))).toEqual([]);
+  });
+});
+
+// The private items (28 Dec 2026), in both copies of the list: the names are in ehr-api's fixture, read by its
+// patient-evidence.policy.private-items.spec.ts too, which says what each group is; the hashes above hold the two copies equal.
+describe('Private items: further tests left out, and the ordinary ones near them (S4)', () => {
+  const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const range = new RegExp(SENSITIVE_RANGE_SQL_PATTERN, 'i');
+  const { hidden, shown, text }: { hidden: Record<string, string[]>; shown: string[]; text: { hidden: string[]; shown: string[] } } =
+    JSON.parse(readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8')).privateItems;
+
+  it.each(Object.entries(hidden))('leaves out %s, by the name and by the reference range', (_group, names) => {
+    for (const name of names) expect([name, re.test(name), re.test(name.toUpperCase()), range.test(name)]).toEqual([name, true, true, true]);
+  });
+
+  it.each(shown)('still shows %j', (name) => {
+    expect([name, re.test(name)]).toEqual([name, false]);
+  });
+
+  it('reads the same words in the text of a result, and not the ordinary ones near them', () => {
+    expect(text.hidden.filter(value => !re.test(value))).toEqual([]);
+    expect(text.shown.filter(value => re.test(value))).toEqual([]);
+  });
+
+  it('shows tuberculosis tests, and leaves out the urine TB-LAM', () => {
+    for (const name of ['GeneXpert MTB/RIF', 'Xpert MTB/RIF Ultra', 'Sputum AFB', 'AFB smear', 'Ziehl-Neelsen stain', 'Mantoux test', 'Tuberculin skin test',
+      'Interferon gamma release assay', 'QuantiFERON-TB Gold Plus', 'T-SPOT.TB', 'TB culture', 'Mycobacterial culture', 'Line probe assay (TB)', 'TB drug susceptibility testing',
+      'TB drug panel', 'MDR-TB drug panel', 'Second-line drug panel', 'Drug panel for TB'])
+      expect([name, re.test(name)]).toEqual([name, false]);
+    for (const name of ['TB LAM', 'TB-LAM', 'Urine LF-LAM']) expect([name, re.test(name)]).toEqual([name, true]);
+  });
+
+  // High-risk HPV DNA (cervix), HCV RNA and its viral load, ethanol (blood; serum or plasma), the MMSE, AUDIT and AUDIT-C.
+  // Then a rapid HIV test, syphilis by VDRL, haemagglutination and rapid test, and the haemoglobin genotype.
+  it.each(['21440-3', '30167-1', '11259-9', '11011-4', '5640-8', '5643-2', '72107-6', '75624-7', '75626-2', '80387-4', '5292-8', '8041-6', '106936-8', '49316-3'])('leaves out LOINC %s', (code) => {
+    expect(SENSITIVE_LOINC_SQL_LIST).toContain(`'${code}'`);
   });
 });
 

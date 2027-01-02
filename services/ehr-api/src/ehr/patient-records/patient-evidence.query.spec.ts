@@ -40,9 +40,9 @@ describe('Staff chat queries stay exactly as they were (golden)', () => {
   });
 
   it('uses the same sensitive test list as lab-api (patient-results.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('1f0488d03454c20432769257efb661bc473d570c9ef8cdd8ca085bd4d0161533');
     // The same list without its pregnancy words, for a lab result's reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('9bd721d0fd1a506a9ed257f5ddf33978ef0b4211d6c76d9791db4a4c87511015');
   });
 
   it('refuses an unknown audience', () => {
@@ -109,7 +109,7 @@ describe('Review fixes: test requests coded in LOINC (S4)', () => {
     expect(l).toContain(`and not (btrim(coalesce(l.test_code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(l.test_code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))`);
     expect(SENSITIVE_LOINC_SQL_LIST).toBe(SENSITIVE_LOINC_CODES.map(code => `'${code}'`).join(','));
     // patient-results.query.spec.ts in lab-api pins the same hash.
-    expect(sha(SENSITIVE_LOINC_SQL_LIST)).toBe('a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d');
+    expect(sha(SENSITIVE_LOINC_SQL_LIST)).toBe('e0086ff76b9142f9d3fcd53612e898a79ba8ae8ba070849fb72408b30897961a');
     // LOINC by name, URL or OID; patient-results.query.spec.ts in lab-api pins the same hash.
     expect(sha(LOINC_SYSTEM_SQL_PATTERN)).toBe('c2d253608793eec2a8437e3b718d2498e40feab386ad6e7163338b33bcf9f9ef');
     expect(STAFF_EVIDENCE_QUERY).not.toContain('loinc');

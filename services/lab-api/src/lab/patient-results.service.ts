@@ -148,9 +148,10 @@ interface MarkedLabRow extends StaffLabRow { ehrOrder:{id:string;encounterId:str
  * same names again. No value from a request is interpolated.
  * SENSITIVE_LOINC_CODES (identical to ehr-api's) are left out when the code
  * system is LOINC, whatever the name: HIV 1+2 Ab/Ag and HIV 1 Ab, HIV 1 RNA
- * viral load, CD4 count, HBsAg, HCV Ab, hCG, PSA, AFP, CEA and CA-125. The
- * code system is LOINC by name or URL, or by its OID (LOINC_SYSTEM_SQL_PATTERN,
- * identical to ehr-api's).
+ * viral load, CD4 count, HBsAg, HCV Ab, hCG, PSA, AFP, CEA and CA-125; and
+ * HPV DNA, HCV RNA and its viral load, ethanol, the MMSE, AUDIT and AUDIT-C
+ * (28 Dec 2026). The code system is LOINC by name or URL, or by its OID
+ * (LOINC_SYSTEM_SQL_PATTERN, identical to ehr-api's).
  *
  * SENSITIVE_TEST_INITIALISMS, dottedInitialism and initialismForm are
  * ehr-api's, letter for letter (SGBV, GBV and GNID joined in Ola's fourth
@@ -165,8 +166,8 @@ interface MarkedLabRow extends StaffLabRow { ehrOrder:{id:string;encounterId:str
  * pattern string: patient-results.query.spec.ts checks it is ehr-api's
  * string, and it and ehr-api's patient-evidence.query.spec.ts pin the same
  * sha256. Like ehr-api's, the fragments use only syntax that means the same
- * in PostgreSQL and JavaScript, {m,n} and one look-ahead, (?!ydophila),
- * included, and only ASCII but the accented letters and combining marks of
+ * in PostgreSQL and JavaScript, {m,n}, ^ and $ for a whole name, and one
+ * look-ahead, (?!ydophila), included, and only ASCII but the accented letters and combining marks of
  * kanjamau and kogboogun (anyAccents), written in both cases so PostgreSQL
  * reads them as JavaScript does under any collation.
  */
@@ -372,6 +373,8 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // letters ("Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"; her call 4), with up to three o's ("Kò gbó oògùn").
   `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
   `${anyAccents('kogb','[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun','[ -]*')}`,
+  // The private items (28 Dec 2026), as in ehr-api: papillomavirus without "human", and Mycoplasma genitalium.
+  'papilloma[^a-z0-9]*vir[a-z]*','genitalium',
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
   // Test wording only (ehr-api does not read these in a diagnosis's name): pregnancy tests ("preg" as a word,
   // pregnan..., misspellings, "Serum PT" and "Urine PT"; "Pregnenolone" is shown, and so is "PT" alone, which is
@@ -450,6 +453,24 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
   'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
   'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
+  // The private items (28 Dec 2026), test words only, as in ehr-api (whose comments say what each one takes in): "MGen";
+  // drug screens by one drug's name alone, a drug panel (the whole name, of urine, or of illicit or recreational drugs; not
+  // one for tuberculosis) and urine for drugs; prenatal and chromosome screening (non-invasive prenatal testing, cell-free
+  // DNA, trisomy, aneuploidy, a Down syndrome screen, risk or test, double, triple and quadruple markers, the Harmony test,
+  // nuchal translucency, never "nuchal" alone); a marrow aspirate and a bone marrow (or BM) examination; the MMSE, AUDIT-C,
+  // AUDIT by its full name, and AUDIT or CAGE beside questionnaire, score or screen (never the ordinary words alone).
+  'm[^a-z0-9]*gen',
+  '^(?:[0-9]+[^a-z0-9]*)?drugs?[^a-z0-9]*panels?[^a-z0-9]*(?:[0-9]+[^a-z0-9]*)?$','drugs?[^a-z0-9]*panels?[^a-z0-9]*(?:[0-9]+[^a-z0-9]*)?urine',
+  '(?:illicit|recreational)[^a-z0-9]*drugs?[^a-z0-9]*panels?','urine[^a-z0-9]*for[^a-z0-9]*drug(?:s|$)',
+  'benzodiazepines?','opiates?','cannabi[a-z]*','thc','amphetamines?','cocaine','benzoylecgonine','morphine','methadone','buprenorphine','fentanyl','barbiturates?','mdma','ecstasy','ketamine',
+  'non[^a-z0-9]*invasive[^a-z0-9]*pre[^a-z0-9]*natal','cell[^a-z0-9]*free[^a-z0-9]*(?:fo?etal[^a-z0-9]*)?dna','cff?[^a-z0-9]*dna',
+  'trisom[a-z]*','aneuploid[a-z]*','down[^a-z0-9]*(?:s[^a-z0-9]*)?syndrome[^a-z0-9]*(?:screen[a-z]*|risk|tests?)',
+  '(?:quad(?:ruple)?|double|dual)[^a-z0-9]*markers?','triple[^a-z0-9]*(?:screen[a-z]*|markers?)','harmony[^a-z0-9]*(?:tests?|prenatal|screen[a-z]*)',
+  'nuchal[^a-z0-9]*(?:translucen[a-z]*|thickness|folds?|scans?|screen[a-z]*|measurements?)','nt[^a-z0-9]*scans?',
+  'marrow[^a-z0-9]*aspirat[a-z]*','(?:bone[^a-z0-9]*marrow|bm)[^a-z0-9]*exam[a-z]*',
+  'mmse','mini[^a-z0-9]*mental[a-z]*','audit[^a-z0-9]?c',
+  '(?:audit|cage)[^a-z0-9]*(?:total[^a-z0-9]*)?(?:questionnaires?|scores?|screen[a-z]*)','total[^a-z0-9]*scores?[^a-z0-9]*(?:audit|cage)',
+  'alcohol[^a-z0-9]*use[^a-z0-9]*disorders?[^a-z0-9]*identification',
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ];
 export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+SENSITIVE_TEST_LIST.join('|')+')($|[^a-z0-9])';
@@ -461,6 +482,8 @@ export const SENSITIVE_LOINC_CODES=[
   '75622-1','56888-1','7917-8','68961-2','20447-9','24467-3','5196-1','5195-3','16128-1','13955-0',
   '2106-3','21198-7','2119-6','2857-1','35741-8','1834-1','19176-1','2039-6','10334-1',
   '7918-6','29893-5','31201-7','5221-7','10351-5','25836-8','2118-8','19080-2',
+  '21440-3','30167-1','11259-9','11011-4','5640-8','5643-2','72107-6','75624-7','75626-2',
+  '80387-4','5292-8','8041-6','106936-8','49316-3',
 ] as const;
 export const LOINC_SYSTEM_SQL_PATTERN='(loinc|(^|[^0-9.])2[.]16[.]840[.]1[.]113883[.]6[.]1($|[^0-9.]))';
 /** Codes hold only digits and a hyphen, so the quoted list cannot break out of the SQL. */
