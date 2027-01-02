@@ -1487,7 +1487,9 @@ do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
     'hid_ocr_runtime', 'hid_ocr_worker', 'hid_notification_runtime', 'hid_event_dispatcher', 'hid_schema_test_runtime'];
-  functions constant text[] := array['outreach.sensitive_test_people(uuid)', 'outreach.sensitive_follow_ups_unattended()'];
+  functions constant text[] := array['outreach.sensitive_test_people(uuid)', 'outreach.sensitive_follow_ups_unattended()',
+    'outreach.session_is_hospital_admin()', 'outreach.campaign_clinicians(uuid)',
+    'outreach.add_campaign_clinician(uuid,uuid,text)'];
   role_name text;
   signature text;
   grantee_names text[];

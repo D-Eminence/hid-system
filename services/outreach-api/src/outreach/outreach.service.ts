@@ -644,7 +644,11 @@ export class OutreachService {
       const campaign = await client.query(`select 1 from outreach.campaigns where id=$1 and facility_id=$2`, [id, context.facilityId]);
       if (!campaign.rowCount) throw new DomainProblem(404, 'OUTREACH_CAMPAIGN_NOT_FOUND', 'The Outreach campaign was not found');
       // 0111 (ADR-045 option B): only this campaign's own admins add members, and only active staff at the facility.
-      if (await this.campaignRole(client, id, context) !== 'admin') throw campaignAdminRequired('add members');
+      // Besides them the hospital's own administrator, who may add a clinician or nurse (0224).
+      if (await this.campaignRole(client, id, context) !== 'admin') {
+        if (!await this.hospitalAdmin(client)) throw campaignAdminRequired('add members');
+        return this.addCampaignClinician(client, id, input, context);
+      }
       const person = (await client.query<{ campaign_role: string | null }>(`select campaign_role
         from outreach.campaign_staff($1) where membership_id=$2`, [id, input.membershipId])).rows[0];
       if (!person) throw new DomainProblem(422, 'OUTREACH_STAFF_NOT_AVAILABLE', 'That person is not an active staff member at this facility');
@@ -656,11 +660,7 @@ export class OutreachService {
           [id, context.facilityId, input.membershipId, input.role, context.actor.accountId, context.membershipId]);
         const row = result.rows[0];
         if (!row) throw new DomainProblem(503, 'OUTREACH_CAMPAIGN_UNAVAILABLE', 'Campaign membership could not be added');
-        await client.query(`insert into outreach.campaign_events
-          (campaign_id,facility_id,event_type,actor_account_id,actor_membership_id,details,correlation_id)
-          values ($1,$2,'campaign_member_added',$3,$4,$5::jsonb,$6)`,
-          [id, context.facilityId, context.actor.accountId, context.membershipId, JSON.stringify({ membershipId: input.membershipId, role: input.role }), context.correlationId]);
-        await this.audit.recordWithClient(client, context, 'outreach.campaign.member-added', id);
+        await this.recordMemberAdded(client, id, input, context);
         return { ...row, createdAt: new Date(row.createdAt).toISOString() };
       } catch (error) {
         if (typeof error === 'object' && error && 'code' in error && (error as { code?: string }).code === '23505') {
@@ -669,6 +669,53 @@ export class OutreachService {
         throw adminRefusal(error, 'add members');
       }
     }, { isolationLevel: 'SERIALIZABLE' }));
+  }
+
+  /**
+   * The hospital's own administrator adds a clinician or nurse to one of its campaigns, so that a campaign whose members
+   * have left is not without anyone who sees its follow-ups. 0224's function checks it all again and writes the row.
+   */
+  private async addCampaignClinician(client: PoolClient, id: string, input: AddCampaignMemberDto,
+    context: DataAccessContext): Promise<CampaignMember> {
+    if (input.role === 'admin') throw campaignAdminRequired('make someone its admin');
+    try {
+      const added = (await client.query<{ id: string }>('select outreach.add_campaign_clinician($1,$2,$3) as id',
+        [id, input.membershipId, input.role])).rows[0];
+      const row = (await client.query<{ created_at: Date | string }>(
+        'select created_at from outreach.campaign_members where id=$1', [added?.id])).rows[0];
+      if (!added || !row) throw new DomainProblem(503, 'OUTREACH_CAMPAIGN_UNAVAILABLE', 'Campaign membership could not be added');
+      await this.recordMemberAdded(client, id, input, context, 'hospital_admin');
+      return { id: added.id, campaignId: id, membershipId: input.membershipId, role: input.role,
+        createdAt: new Date(row.created_at).toISOString() };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (message === 'OUTREACH_STAFF_NOT_CLINICAL') throw new DomainProblem(422, 'OUTREACH_STAFF_NOT_CLINICAL',
+        'The hospital\'s administrator can add a clinician or nurse who works there now');
+      if ((error as { code?: string } | null)?.code === '23505') {
+        throw new DomainProblem(409, 'OUTREACH_CAMPAIGN_MEMBER_EXISTS', 'The staff member is already in this Outreach campaign');
+      }
+      if (message === 'OUTREACH_HOSPITAL_ADMIN_REQUIRED') throw campaignAdminRequired('add members');
+      throw error;
+    }
+  }
+
+  /** The campaign's own history and the audit row; `addedAs` only where it was not one of the campaign's admins. */
+  private async recordMemberAdded(client: PoolClient, id: string, input: AddCampaignMemberDto, context: DataAccessContext,
+    addedAs?: 'hospital_admin'): Promise<void> {
+    await client.query(`insert into outreach.campaign_events
+      (campaign_id,facility_id,event_type,actor_account_id,actor_membership_id,details,correlation_id)
+      values ($1,$2,'campaign_member_added',$3,$4,$5::jsonb,$6)`,
+      [id, context.facilityId, context.actor.accountId, context.membershipId,
+        JSON.stringify({ membershipId: input.membershipId, role: input.role, ...(addedAs ? { addedAs } : {}) }), context.correlationId]);
+    await this.audit.recordWithClient(client, context, 'outreach.campaign.member-added', id);
+  }
+
+  /** Whether the session administers the hospital it works at (0224); false on a database without that function. */
+  private async hospitalAdmin(client: PoolClient): Promise<boolean> {
+    const there = await client.query<{ there: boolean }>(
+      `select to_regprocedure('outreach.session_is_hospital_admin()') is not null as there`);
+    if (!there.rows[0]?.there) return false;
+    return (await client.query<{ may: boolean }>('select outreach.session_is_hospital_admin() as may')).rows[0]?.may === true;
   }
 
   /**
@@ -699,7 +746,8 @@ export class OutreachService {
 
   /**
    * Who is in a campaign, by name, and to its admins who could be added (0111's outreach.campaign_staff), with the
-   * caller's own role in it. A non-member gets no one.
+   * caller's own role in it. A non-member gets no one, except the hospital's own administrator: who is in it, and the
+   * clinicians and nurses they could add (0224). `mayAdd` says what the caller may do here.
    */
   async listCampaignStaff(id: string, context: DataAccessContext): Promise<CampaignStaff> {
     return this.database.withTransaction(context, async (client) => {
@@ -709,7 +757,13 @@ export class OutreachService {
         `select membership_id, display_name, campaign_role from outreach.campaign_staff($1)`, [id]);
       const people = result.rows.map((row) => ({ membershipId: row.membership_id, name: row.display_name,
         campaignRole: row.campaign_role }));
-      return { yourRole: people.find((person) => person.membershipId === context.membershipId)?.campaignRole ?? null, people };
+      const yourRole = people.find((person) => person.membershipId === context.membershipId)?.campaignRole ?? null;
+      if (yourRole === 'admin') return { yourRole, mayAdd: 'staff', people };
+      if (!await this.hospitalAdmin(client)) return { yourRole, mayAdd: null, people };
+      const listed = await client.query<{ membership_id: string; display_name: string; campaign_role: CampaignRole | null }>(
+        'select membership_id, display_name, campaign_role from outreach.campaign_clinicians($1)', [id]);
+      return { yourRole, mayAdd: 'clinicians', people: listed.rows.map((row) => ({ membershipId: row.membership_id,
+        name: row.display_name, campaignRole: row.campaign_role })) };
     }, { readOnly: true });
   }
 

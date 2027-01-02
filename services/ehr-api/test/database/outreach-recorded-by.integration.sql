@@ -17,9 +17,13 @@
 --   4. who may call them, and the retention run left closed;
 --   5. the same people refused by the functions' own checks, under an owner
 --      whom row-level security does not hold (a database migrated by a
---      superuser), where the policies refuse nobody.
+--      superuser), where the policies refuse nobody;
+--   6. the hospital's own administrator (outreach.session_is_hospital_admin)
+--      sees who is in a campaign and adds a clinician or nurse to it
+--      (outreach.campaign_clinicians, outreach.add_campaign_clinician), and
+--      nobody else does, nor adds anybody else.
 --
--- Both functions are SECURITY DEFINER over tables that force row-level
+-- The functions are SECURITY DEFINER over tables that force row-level
 -- security on their owner too. In production that owner is neither a superuser
 -- nor BYPASSRLS, so a function that forgot it would answer nothing there and
 -- say nothing. To prove them wherever the suite runs, they run here under an
@@ -46,14 +50,19 @@ begin
     create role outreach_0224_suite_owner nologin nosuperuser nobypassrls noinherit;
     grant usage on schema outreach, platform, auth, identity to outreach_0224_suite_owner;
     grant select on outreach.campaigns, outreach.campaign_members, outreach.registration_cases,
-      outreach.registration_sensitive_tests, identity.staff, identity.staff_facility_memberships, auth.accounts
-      to outreach_0224_suite_owner;
+      outreach.registration_sensitive_tests, identity.staff, identity.staff_facility_memberships, auth.accounts,
+      auth.account_roles, auth.roles to outreach_0224_suite_owner;
+    grant insert on outreach.campaign_members to outreach_0224_suite_owner;
     grant select, insert, delete on outreach.privileged_runs to outreach_0224_suite_owner;
     grant execute on function outreach.context_allows(uuid, text), outreach.session_campaign_pairs(),
       outreach.privileged_run_active(text), outreach.begin_privileged_run(text), outreach.end_privileged_run(),
-      auth.membership_has_permission(text, uuid, uuid, text) to outreach_0224_suite_owner;
+      auth.membership_has_permission(text, uuid, uuid, text), outreach.organiser_tenant_state(uuid)
+      to outreach_0224_suite_owner;
     alter function outreach.sensitive_test_people(uuid) owner to outreach_0224_suite_owner;
     alter function outreach.sensitive_follow_ups_unattended() owner to outreach_0224_suite_owner;
+    alter function outreach.session_is_hospital_admin() owner to outreach_0224_suite_owner;
+    alter function outreach.campaign_clinicians(uuid) owner to outreach_0224_suite_owner;
+    alter function outreach.add_campaign_clinician(uuid, uuid, text) owner to outreach_0224_suite_owner;
     raise notice 'outreach-recorded-by: the functions are lent to outreach_0224_suite_owner (owner % bypasses RLS)',
       owner_role::regrole;
   else
@@ -300,11 +309,14 @@ select pg_temp.outcome('4b the run is closed when the function returns, and a se
     (select count(*) from outreach.registration_cases))$q$));
 select pg_temp.outcome('4c no run is left', '0', (select count(*)::text from outreach.privileged_runs
   where transaction_id = pg_current_xact_id()));
-select pg_temp.outcome('4d only the Outreach runtime (and its login role, a member) may call either', 'hid_outreach_api_runtime,hid_outreach_runtime',
+select pg_temp.outcome('4d only the Outreach runtime (and its login role, a member) may call any of them', 'hid_outreach_api_runtime,hid_outreach_runtime',
   (select string_agg(rolname, ',' order by rolname) from pg_roles
     where rolname like 'hid\_%' and not rolsuper
       and (has_function_privilege(oid, 'outreach.sensitive_test_people(uuid)', 'EXECUTE')
-           or has_function_privilege(oid, 'outreach.sensitive_follow_ups_unattended()', 'EXECUTE'))
+           or has_function_privilege(oid, 'outreach.sensitive_follow_ups_unattended()', 'EXECUTE')
+           or has_function_privilege(oid, 'outreach.session_is_hospital_admin()', 'EXECUTE')
+           or has_function_privilege(oid, 'outreach.campaign_clinicians(uuid)', 'EXECUTE')
+           or has_function_privilege(oid, 'outreach.add_campaign_clinician(uuid, uuid, text)', 'EXECUTE'))
       and not pg_has_role(oid, (select relowner from pg_class where relname = 'campaigns' and relnamespace = 'outreach'::regnamespace), 'MEMBER')));
 select pg_temp.outcome('4e which still reads no staff name and opens no run by itself',
   '42501: permission denied for table staff|42501: permission denied for function begin_privileged_run',
@@ -344,7 +356,164 @@ select pg_temp.outcome('5e not to a receptionist, another hospital''s clinician 
 \echo the suite''s user is no superuser: section 5 is left out
 \endif
 
--- 6. Result.
+-- 6. The hospital's own administrator. Hospital A (5d00...52): administrators A1 (n=30, org_admin, in no campaign), A2
+-- (n=31, admin, who is a clinician too) and A3 (n=32, still awaiting review), all three with no place in campaign 60;
+-- clinician B (n=33), nurse C (n=34), nurse D (n=35), already in campaign 60; receptionist E (n=36), its admin, who has
+-- left; community health worker F (n=37); lab scientist G (n=38); and a nurse who has left (n=39), one on hold (n=40), one
+-- whose account is disabled (n=41), one off the staff (n=42) and one whose role was taken back (n=43). Campaign 61 is
+-- closed, campaign 62 another hospital's. Outreach group P (5d00...62): organiser Q (n=50) and a nurse R (n=51).
+set local session_replication_role = replica;
+insert into identity.organizations (id, name, slug) values
+  (pg_temp.fid('00', 51), 'Recorded By Hospital A Group', 'recorded-by-hospital-a'),
+  (pg_temp.fid('00', 61), 'Recorded By Outreach P', 'recorded-by-outreach-p');
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+select pg_temp.fid('00', n + 1), pg_temp.fid('00', n), 'Recorded By Place ' || n, 'RECORDED-BY-' || n, 'Africa/Lagos', true,
+       'verified' from (values (51), (61)) made(n);
+insert into identity.outreach_organisations (organization_id, facility_id, kind, display_name, organiser_account_id,
+  contact_phone_lookup_hmac, contact_phone_ciphertext, contact_key_version, origin, terms_version, terms_accepted_at,
+  status) values
+  (pg_temp.fid('00', 61), pg_temp.fid('00', 62), 'group', 'Recorded By Outreach P', pg_temp.fid('01', 50),
+   repeat('c', 64), decode(repeat('ce', 32), 'hex'), 'k1', 'existing_account', '2026-11-01', clock_timestamp(), 'active');
+create temporary table rb_new on commit drop as select * from (values
+  (30, 'Amara Administrator', 'org_admin', 51), (31, 'Bola Administrator', 'admin', 51),
+  (32, 'Chidi Awaiting', 'org_admin_awaiting_review', 51), (33, 'Dele Clinician', 'clinician', 51),
+  (34, 'Efe Nurse', 'nurse', 51), (35, 'Funmi Nurse', 'nurse', 51), (36, 'Grace Receptionist', 'receptionist', 51),
+  (37, 'Hassan Health Worker', 'community_health_worker', 51), (38, 'Ini Scientist', 'lab', 51),
+  (39, 'Joke Left', 'nurse', 51), (40, 'Kunle On Hold', 'nurse', 51), (41, 'Lami Disabled', 'nurse', 51),
+  (42, 'Moji Off Staff', 'nurse', 51), (43, 'Nedu No Role', 'nurse', 51),
+  (50, 'Oge Organiser', 'outreach_organiser', 61), (51, 'Peju Nurse', 'nurse', 61)) made(n, name, role_code, place);
+insert into rb_people select * from rb_new;
+insert into auth.accounts (id, subject, email, display_name, status)
+select pg_temp.fid('01', n), 'synthetic:rb-' || n, 'rb-' || n || '@example.invalid', name,
+       case when n = 41 then 'disabled' else 'active' end from rb_new;
+insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active)
+select pg_temp.fid('02', n), pg_temp.fid('01', n), name, 'rb-' || n || '@example.invalid', 'verified', role_code,
+       n <> 42 from rb_new;
+insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+  membership_role, app_role, is_primary, active, migration_hold_reason)
+select pg_temp.fid('03', n), pg_temp.fid('02', n), pg_temp.fid('01', n), pg_temp.fid('00', place), pg_temp.fid('00', place + 1),
+       role_code, role_code, true, n not in (36, 39), case when n = 40 then 'Synthetic: on hold' end from rb_new;
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason,
+  granted_at, revoked_at, revoked_by, revocation_reason)
+select gen_random_uuid(), pg_temp.fid('01', n), role_code, 'facility', pg_temp.fid('03', n), pg_temp.fid('00', place + 1),
+       'Synthetic recorded-by suite role', now() - interval '1 day', case when n = 43 then now() end,
+       case when n = 43 then pg_temp.fid('01', n) end, case when n = 43 then 'Synthetic: role taken back' end from rb_new;
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason, granted_at)
+values (gen_random_uuid(), pg_temp.fid('01', 31), 'clinician', 'facility', pg_temp.fid('03', 31), pg_temp.fid('00', 52),
+  'Synthetic recorded-by suite role', now() - interval '1 day');
+select pg_temp.campaign(60, 51, 'Campaign A', 'active', 35, 36), pg_temp.campaign(61, 51, 'Campaign A closed', 'closed', 36),
+       pg_temp.campaign(62, 1, 'Campaign H again', 'active', 1), pg_temp.campaign(63, 61, 'Campaign P', 'active', 50) \g /dev/null
+update outreach.campaign_members set role = 'admin' where membership_id in (pg_temp.fid('03', 36), pg_temp.fid('03', 50));
+select pg_temp.register(60, 51, 60) \g /dev/null
+select pg_temp.tested(60, 35, 35, 'hiv', 'reactive') \g /dev/null
+set local session_replication_role = origin;
+
+-- Who is listed (the last two digits of each membership, with the campaign role), and an addition's outcome.
+create function pg_temp.listed(person integer, campaign integer, at_place integer default null, purpose text default 'direct-care')
+returns text language sql as $$
+  select pg_temp.as_person(person, format('select coalesce(string_agg(right(membership_id::text, 2)
+      || coalesce('' '' || campaign_role, ''''), '', '' order by position), ''none'')
+    from (select row_number() over () as position, page.* from outreach.campaign_clinicians(%L) page) answered',
+    pg_temp.fid('07', campaign)), at_place, purpose) $$;
+create function pg_temp.adds(person integer, campaign integer, whom integer, as_role text default 'health_worker',
+  at_place integer default null, purpose text default 'direct-care') returns text language sql as $$
+  select regexp_replace(pg_temp.as_person(person, format('select outreach.add_campaign_clinician(%L, %L, %L)',
+    pg_temp.fid('07', campaign), pg_temp.fid('03', whom), as_role), at_place, purpose), '^[0-9a-f-]{36}$', 'added') $$;
+create function pg_temp.administers(person integer, at_place integer default null, purpose text default 'direct-care')
+returns text language sql as $$
+  select pg_temp.as_person(person, 'select outreach.session_is_hospital_admin()', at_place, purpose) $$;
+
+do $$
+declare
+  pass text;
+  superuser boolean := (select rolsuper from pg_roles where rolname = current_user);
+begin
+  -- As the functions' owner whom row-level security holds, then (a superuser's suite) as one whom it does not.
+  foreach pass in array case when superuser then array['held', 'free'] else array['held'] end loop
+    if pass = 'free' then
+      execute format('alter function outreach.session_is_hospital_admin() owner to %I', current_user);
+      execute format('alter function outreach.campaign_clinicians(uuid) owner to %I', current_user);
+      execute format('alter function outreach.add_campaign_clinician(uuid, uuid, text) owner to %I', current_user);
+    end if;
+    perform pg_temp.outcome('6a ' || pass || ' who administers: org_admin and admin, and nobody else there, at an outreach group, '
+        || 'at another hospital or outside direct care', 't t f f f f f f f',
+      concat_ws(' ', pg_temp.administers(30), pg_temp.administers(31), pg_temp.administers(32), pg_temp.administers(33),
+        pg_temp.administers(36), pg_temp.administers(50), pg_temp.administers(1), pg_temp.administers(30, 1),
+        pg_temp.administers(30, purpose => 'healthcare-operations')));
+    perform pg_temp.outcome('6b ' || pass || ' the list: who is in it first, then the clinicians and nurses who could be added',
+      '35 enumerator, 36 admin, 31, 33, 34', pg_temp.listed(30, 60));
+    perform pg_temp.outcome('6c ' || pass || ' the same to the other administrator, and for a closed campaign',
+      '35 enumerator, 36 admin, 31, 33, 34|36 admin, 31, 33, 34, 35', pg_temp.listed(31, 60) || '|' || pg_temp.listed(30, 61));
+    perform pg_temp.outcome('6d ' || pass || ' nobody to a member, a clinician, one awaiting review, another hospital''s staff, an '
+        || 'organiser, for another hospital''s campaign, one that does not exist, or outside direct care',
+      'none none none none none none none none none', concat_ws(' ', pg_temp.listed(35, 60), pg_temp.listed(33, 60),
+        pg_temp.listed(32, 60), pg_temp.listed(1, 60), pg_temp.listed(50, 63), pg_temp.listed(30, 62), pg_temp.listed(30, 62, 1),
+        pg_temp.listed(30, 99), pg_temp.listed(30, 60, purpose => 'healthcare-operations')));
+    perform pg_temp.outcome('6e ' || pass || ' nobody else may add: a member, a clinician, one awaiting review, another hospital''s '
+        || 'clinician, an organiser, or the administrator at another hospital or outside direct care',
+      repeat('42501: OUTREACH_HOSPITAL_ADMIN_REQUIRED|', 7), concat_ws('|', pg_temp.adds(35, 60, 34), pg_temp.adds(33, 60, 33),
+        pg_temp.adds(32, 60, 34), pg_temp.adds(1, 60, 34), pg_temp.adds(50, 63, 51), pg_temp.adds(30, 62, 4, at_place => 1),
+        pg_temp.adds(30, 60, 34, purpose => 'healthcare-operations')) || '|');
+    perform pg_temp.outcome('6f ' || pass || ' nor anybody who is no clinician or nurse there now: the administrator themself, the '
+        || 'health worker, the scientist, one who has left, is on hold, disabled, off the staff, without the role, another '
+        || 'hospital''s, or nobody', repeat('23514: OUTREACH_STAFF_NOT_CLINICAL|', 10), concat_ws('|', pg_temp.adds(30, 60, 30),
+        pg_temp.adds(30, 60, 37), pg_temp.adds(30, 60, 38), pg_temp.adds(30, 60, 39), pg_temp.adds(30, 60, 40),
+        pg_temp.adds(30, 60, 41), pg_temp.adds(30, 60, 42), pg_temp.adds(30, 60, 43), pg_temp.adds(30, 60, 1),
+        pg_temp.adds(30, 60, null)) || '|');
+    perform pg_temp.outcome('6g ' || pass || ' nor as its admin or in no role, twice, or to a campaign that is not theirs or not there',
+      '22023: OUTREACH_CAMPAIGN_ROLE_NOT_ALLOWED|22023: OUTREACH_CAMPAIGN_ROLE_NOT_ALLOWED|23505: OUTREACH_CAMPAIGN_MEMBER_EXISTS|'
+      || 'P0002: OUTREACH_CAMPAIGN_NOT_FOUND|P0002: OUTREACH_CAMPAIGN_NOT_FOUND', concat_ws('|', pg_temp.adds(30, 60, 34, 'admin'),
+        pg_temp.adds(30, 60, 34, null), pg_temp.adds(30, 60, 35), pg_temp.adds(30, 62, 34), pg_temp.adds(30, 99, 34)));
+    perform pg_temp.outcome('6h ' || pass || ' nothing was added by any of that', '35 36', (select string_agg(right(membership_id::text, 2),
+      ' ' order by membership_id) from outreach.campaign_members where campaign_id = pg_temp.fid('07', 60)));
+  end loop;
+end $$;
+
+-- Under the owner whom row-level security holds again, where there is one: the additions themselves.
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'outreach_0224_suite_owner') then
+    alter function outreach.session_is_hospital_admin() owner to outreach_0224_suite_owner;
+    alter function outreach.campaign_clinicians(uuid) owner to outreach_0224_suite_owner;
+    alter function outreach.add_campaign_clinician(uuid, uuid, text) owner to outreach_0224_suite_owner;
+  end if;
+end $$;
+-- A nurse in the campaign who is still at work sees its follow-up, so it is not unattended; once they have left, it is.
+select pg_temp.outcome('6i while its nurse works there the campaign is attended', 'none', pg_temp.unattended(33));
+update identity.staff_facility_memberships set active = false where id = pg_temp.fid('03', 35);
+select pg_temp.outcome('6j once they have left, nobody sees its follow-up', 'Campaign A', pg_temp.unattended(33));
+select pg_temp.outcome('6k a receptionist''s place in it changes nothing, and nobody there can add anyone', 'none|none',
+  pg_temp.listed(33, 60) || '|' || pg_temp.names(33, 60));
+select pg_temp.outcome('6l the administrator adds the clinician', 'added', pg_temp.adds(30, 60, 33));
+select pg_temp.outcome('6m who now sees it, and the campaign is attended', '35 Funmi Nurse|none',
+  pg_temp.names(33, 60) || '|' || pg_temp.unattended(33));
+select pg_temp.outcome('6n the row: in the role asked for, added by the administrator, now', 'health_worker 30 30 t',
+  (select concat_ws(' ', role, right(added_by_account_id::text, 2), right(added_by_membership_id::text, 2),
+     created_at > now() - interval '1 minute') from outreach.campaign_members
+    where campaign_id = pg_temp.fid('07', 60) and membership_id = pg_temp.fid('03', 33)));
+select pg_temp.outcome('6o not a second time', '23505: OUTREACH_CAMPAIGN_MEMBER_EXISTS', pg_temp.adds(30, 60, 33));
+select pg_temp.outcome('6p an administrator who is a clinician adds themself, as an enumerator', 'added',
+  pg_temp.adds(31, 60, 31, 'enumerator'));
+select pg_temp.outcome('6q and to the closed campaign a nurse', 'added', pg_temp.adds(31, 61, 34));
+select pg_temp.outcome('6r the administrator who added them still reads no result themself', 'none', pg_temp.names(30, 60));
+select pg_temp.outcome('6s no run is left open, in the session or the table', 'f 0',
+  pg_temp.as_person(30, 'select outreach.privileged_run_active(''support'')') || ' ' || (select count(*) from outreach.privileged_runs
+    where transaction_id = pg_current_xact_id()));
+select pg_temp.outcome('6t and the runtime still adds nobody by itself, administrator or not', 'refused refused',
+  (select string_agg(case when answer like '42501: new row violates row-level security policy%' then 'refused' else answer end, ' ')
+     from (select pg_temp.as_person(person, format('insert into outreach.campaign_members (campaign_id, facility_id, membership_id,
+        role, added_by_account_id, added_by_membership_id) values (%L, %L, %L, ''enumerator'', %L, %L)', pg_temp.fid('07', 60),
+        pg_temp.fid('00', 52), pg_temp.fid('03', 34), pg_temp.fid('01', person), pg_temp.fid('03', person)), query => false) as answer
+      from unnest(array[30, 33]) person) tried));
+select pg_temp.outcome('6u the campaign''s own history and the audit row are the administrator''s to write', 'rows 1',
+  pg_temp.as_person(30, format('insert into outreach.campaign_events (campaign_id, facility_id, event_type, actor_account_id,
+    actor_membership_id, details, correlation_id) values (%L, %L, ''campaign_member_added'', %L, %L, ''{}''::jsonb,
+    ''outreach-recorded-by-suite'')', pg_temp.fid('07', 60), pg_temp.fid('00', 52), pg_temp.fid('01', 30), pg_temp.fid('03', 30)),
+    query => false));
+select pg_temp.outcome('6v who is in it now, to the administrator', '31 enumerator, 33 health_worker, 35 enumerator, 36 admin, 34',
+  pg_temp.listed(30, 60));
+
+-- 7. Result.
 do $$
 declare failed text;
 begin

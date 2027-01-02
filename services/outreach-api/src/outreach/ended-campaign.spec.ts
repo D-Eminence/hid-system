@@ -346,7 +346,8 @@ function testRow(entry: SaveRegistrationSensitiveTestsDto['tests'][number], setV
     result_given_in_person: fields.resultGivenInPerson, posttest_counselled: fields.posttestCounselled,
     referred_to: fields.referredTo, tester_name: fields.testerName, counsellor_name: fields.counsellorName,
     tester_trained: fields.testerTrained, version, set_version: setVersion, recorded_at: new Date('2026-12-30T09:00:00.000Z'),
-    recorded_by_membership_id: ids.membership, updated_at: new Date('2026-12-30T09:00:00.000Z'),
+    recorded_by_membership_id: ids.membership, updated_by_membership_id: ids.membership,
+    updated_at: new Date('2026-12-30T09:00:00.000Z'),
     idempotency_key: 'another-key-000000001', request_sha256: 'f'.repeat(64) };
 }
 type Entry = SaveRegistrationSensitiveTestsDto['tests'][number];

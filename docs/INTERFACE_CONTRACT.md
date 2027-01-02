@@ -4509,7 +4509,7 @@ POST /api/v1/outreach/registration-cases/campaigns                     # outreac
 POST /api/v1/outreach/registration-cases/campaigns/:campaignId/status  # outreach.campaign.write, If-Match, the campaign's admins
 GET  /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreach.campaign.read
 GET  /api/v1/outreach/registration-cases/campaigns/:campaignId/staff   # outreach.campaign.read
-POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreach.campaign.write, the campaign's admins
+POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreach.campaign.write, the campaign's admins, or the hospital's administrator (0224)
 ```
 
 **governance**
@@ -4536,11 +4536,19 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   are: see §48.9.
 
 **staff**
-- Answers `{ yourRole, people: [{ membershipId, name, campaignRole }] }`:
+- Answers `{ yourRole, mayAdd, people: [{ membershipId, name, campaignRole }] }`:
   - to a member of the campaign, its members by name;
   - to its admins, also every active staff membership at the facility that
-    could be added (`campaignRole` null).
-- A non-member gets `{ "yourRole": null, "people": [] }`.
+    could be added (`campaignRole` null);
+  - to the hospital's own administrator, a member or not (0224), its members
+    by name and the clinicians and nurses there who could be added
+    (`campaignRole` null), whoever else works there left out.
+- `mayAdd` says whom the caller may add: `staff` (the campaign's admins: any
+  active staff member, in any role), `clinicians` (the hospital's
+  administrator: the clinicians and nurses listed, as `health_worker` or
+  `enumerator`) or null (nobody). An API before 0224 leaves it out: then only
+  `yourRole` `admin` may add.
+- Any other non-member gets `{ "yourRole": null, "mayAdd": null, "people": [] }`.
 - `name` is the staff member's full name. Nothing else about a person is
   returned.
 
@@ -4552,10 +4560,27 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   nothing stops an admin from adding a community health worker as `admin`
   (who then sees the facility's staff list above); the screens offer it
   `health_worker` or `enumerator`.
-- A caller who is not one of the campaign's admins gets 403
+- The hospital's own administrator may add too (0224; the owner's decision of
+  2 January 2027), so that a campaign whose admins have all left is not
+  without anyone who sees its follow-ups:
+  - who: someone with the role `admin` or `org_admin` at that hospital or
+    clinic, for direct care. Not `org_admin_awaiting_review` (nobody has
+    checked that place yet), and nobody at an outreach group, where the
+    organiser and Health ID support do this;
+  - whom: an active clinician or nurse there who may read sensitive results,
+    themself too if they are one. Anyone else answers 422
+    `OUTREACH_STAFF_NOT_CLINICAL`;
+  - as `health_worker` or `enumerator`. `admin` answers 403
+    `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`: who runs the campaign stays its
+    admins' choice;
+  - to any campaign of that hospital, a closed one too: its follow-ups still
+    wait;
+  - the campaign's history says it was the hospital's administrator
+    (`addedAs: "hospital_admin"` in the event's details).
+- Any other caller who is not one of the campaign's admins gets 403
   `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`.
 - Someone who is not an active staff member at the facility gets 422
-  `OUTREACH_STAFF_NOT_AVAILABLE`.
+  `OUTREACH_STAFF_NOT_AVAILABLE` (the campaign's admins' answer).
 - Someone already in the campaign gets 409
   `OUTREACH_CAMPAIGN_MEMBER_EXISTS`. At an outreach group that is now the
   answer for every volunteer who joined by themselves (0178), whatever role is
@@ -5772,13 +5797,14 @@ or nothing there is unfinished. It names the campaign only, never how many wait 
 - Absent: it could not be checked just then, or the API is older. Say nothing; it does not mean that there is none.
 - Otherwise say so above the list, also when the list is empty. The start is the same everywhere:
   "Nobody in Fictional Market Day can see its follow-ups any more, and someone there is still waiting." Then:
-  - at a hospital: "Ask your hospital's admin to add a clinician or nurse to that campaign." Health ID support does not
-    add people to a hospital's campaign (the owner's decision of 28 December 2026);
+  - at a hospital: "Ask your hospital's administrator to add a clinician or nurse to that campaign." Health ID support
+    does not add people to a hospital's campaign (the owner's decision of 28 December 2026);
   - in an outreach group: "Ask Health ID support to add someone from your group to that campaign." Everyone in a group
     may read sensitive results, so nobody active is left in that campaign to do it, and support appoints a campaign
     admin there (`identity.admin_appoint_outreach_campaign_admin`, 0115, for outreach groups only).
 
-  Only a campaign's own admins can add people to it (section 40), so at a hospital the admin asked must be one of them.
+  The hospital's administrator can do that without being in the campaign (section 40, `mayAdd`). To a caller who is that
+  administrator, say "Add a clinician or nurse to that campaign." instead, with a way to it.
 
 Client: `recordedByName`, `updatedByMembershipId` and `updatedByName` are optional on `OutreachSensitiveTest`, and
 `unattendedCampaigns` on `OutreachSensitiveFollowUpList` (`OutreachUnattendedCampaign`), as an API before 0224 omits them.
