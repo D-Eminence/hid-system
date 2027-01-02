@@ -14913,7 +14913,11 @@ always counts against it. Nothing is learned from:
   Pap smear, an EEG), a febrile convulsion counts as epilepsy and G6PD as a genetic illness,
   and **any line of family history counts, whatever it says** ("FHx nil", the printed heading
   too): those are the illnesses of people nobody asked. So a full clerking sheet rarely
-  teaches; prescriptions, request forms and results still do. A word that is also
+  teaches. **Nor does a form that prints one of these words** (a request form or letterhead
+  with Histology, Biopsy, PSA, G6PD or EEG, a history form with Epilepsy), whatever is ticked
+  on it, or a note that denies one ("no convulsion"); prescriptions, and the forms and results
+  without such a word, still teach. Birth defects by their own names (cleft lip, spina bifida)
+  are not in the list. A word that is also
   a place, a person or a hospital is not listed alone (Aro only where it means the
   psychiatric hospital): it would silence every page of that hospital. Two are: Depo, the
   everyday word for the injection and also a man's name, and Oyun, Yoruba for pregnancy and
