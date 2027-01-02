@@ -345,7 +345,7 @@ describe('sensitive classes', () => {
   it('leaves ordinary items alone', async () => {
     expect(await readingMayLearn(payload([medicine(1, { name: 'Amoxicillin', strength: '500mg' }),
       lab(2, { test: 'FBC' }), { id: id(3), kind: 'diagnosis', asWritten: 'Malaria', fields: {} }]))).toBe(true);
-    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v8');
+    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v9');
   });
   it.each(['Atripla', 'Truvada 1 tab daily', 'TRUVADA', 'Kaletra 2 tabs bd', 'Aluvia', 'Descovy', 'Biktarvy',
     'Triumeq', 'Combivir', 'Trizivir', 'Symfi Lo', 'Odefsey', 'Genvoya', 'Stribild', 'Juluca', 'Dovato', 'Duovir-N',
@@ -662,6 +662,39 @@ describe('the sensitive list v6 (P4)', () => {
       ...DRUG_ENTRIES.filter(({ value }) => generics.some((name) => value.generic.toLowerCase().includes(name)))].map(({ key }) => key);
     expect(names.length).toBeGreaterThan(100);
     expect(names.filter((name) => !textIsSensitive(`Plan: ${name}, review`))).toEqual([]);
+  });
+});
+
+describe('the sensitive list v9: cancer, genetic and family illness, epilepsy, erectile dysfunction', () => {
+  const inLine = (text: string) => readingMayLearn({ ...payload([medicine(1, { name: 'Paracetamol' })]),
+    pages: [{ page: 1, lines: [{ id: 'p1-l1', text }] }] });
+  it.each(['Ca L breast, for chemo', 'PSA 14 ng/ml', 'Biopsy taken', 'Tab Nolvadex 20mg od', 'Known epileptic on Phenytoin 100mg',
+    'had 3 fits today', 'febrile convulsion', 'c/o ED x 2/12', 'Sildenafil 50mg prn', "Down's syndrome", 'G6PD deficient',
+    'father died of stroke'])('finds "%s"', async (line) => { expect(await inLine(line)).toBe(false); });
+  it('finds their medicines as an item, by generic name and by brand', async () => {
+    for (const name of ['Tamoxifen', 'Cyclophosphamide', 'Methotrexate', 'Casodex', 'Phenobarbitone', 'Levetiracetam', 'Epanutin',
+      'Tadalafil', 'Viagra']) {
+      expect([name, await readingMayLearn(payload([medicine(1, { name })]))]).toEqual([name, false]);
+    }
+  });
+  it.each(['Metotrexate 10mg', 'Phenytion 100mg', 'Phenobabital', 'Tamoxifn', 'Sidenafil 50mg', 'Topirmate', 'Epilesy', 'Convulsoin',
+    'Seizrue', 'Carcinma', 'Lymphma', 'Leukemai', 'Erectil dysfunction', 'Hereditry', 'Breats cancer', 'Viagara 100mg'])(
+    'finds the slip of the pen "%s"', async (line) => { expect(await inLine(line)).toBe(false); });
+  it('any line of family history counts, an empty one and a printed heading too', async () => {
+    for (const line of ['FHx: DM, HTN', 'FHx nil', 'Family History', 'F&SHx: trader, married', 'No family history of DM']) {
+      expect([line, await inLine(line)]).toEqual([line, false]);
+    }
+  });
+  it.each(['generic brand given', 'familiar with inhaler', 'Ejection fraction 55%', 'Malignant hypertension', 'TB 14 umol/L, DB 4',
+    'Ca 2.3 mmol/L', 'Medically fit', 'Seen in ED last night', 'Mother says fever since Monday', 'Accompanied by family member',
+    'Gabapentin 300mg nocte', 'Finasteride 5mg daily', 'Cerebral palsy', 'knee jerk normal'])(
+    'leaves "%s" alone', async (line) => { expect(await inLine(line)).toBe(true); });
+  it('a prescription, a request form and a result of every day still teach', async () => {
+    expect(await readingMayLearn({ ...payload([medicine(1, { name: 'Artemether-lumefantrine', strength: '80/480mg', frequency: 'bd' }),
+      medicine(2, { name: 'Amlodipine', strength: '5mg', frequency: 'od' }), medicine(3, { name: 'Metformin', strength: '500mg' }),
+      medicine(4, { name: 'Lisinopril', strength: '10mg' }), lab(5, { test: 'FBC' }), lab(6, { test: 'E/U/Cr' }),
+      lab(7, { test: 'Malaria parasite' })]), pages: [{ page: 1, lines: [{ id: 'p1-l1', text: 'Fictional General Hospital, GOPD' },
+      { id: 'p1-l2', text: 'Clinical details: fever and cough x 3/7, BP 150/90. Plan: FBC, MP, E/U/Cr, review in 1/52' }] }] })).toBe(true);
   });
 });
 

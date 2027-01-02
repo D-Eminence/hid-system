@@ -14886,13 +14886,14 @@ always counts against it. Nothing is learned from:
   is sensitive deletes what the document had);
 - any document whose reading holds a sensitive item or page line, or a lab line whose
   test and result are sensitive together ("Hb" and "AS"), as read, saved or corrected. The classes
-  are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell,
-  and, since v4, hepatitis B and C; sexually transmitted infections; pregnancy,
+  are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell;
+  since v4, hepatitis B and C; sexually transmitted infections; pregnancy,
   pregnancy loss, fertility and contraception; sexual and domestic violence;
-  alcohol and drug dependence; suicide and self-harm, each with generic and
+  alcohol and drug dependence; suicide and self-harm; and since v9 cancer;
+  genetic and family illness; epilepsy; erectile dysfunction, each with generic and
   brand names, words, regimens and tests;
   `services/ocr-api/src/ocr/learning/sensitive-classes.ts` is the versioned
-  list, `hid.ocr.sensitive/v8` (v2 added the brand names, PrEP and PEP; v3
+  list, `hid.ocr.sensitive/v9` (v2 added the brand names, PrEP and PEP; v3
   shorthand in common use on Nigerian records; v4 the clinical and database
   reviews of 2026-12-27: more ways of writing the first four classes and the six
   new ones; v5 the second database review of 2026-12-28: more ways again, among
@@ -14907,7 +14908,12 @@ always counts against it. Nothing is learned from:
   named poisons, and Hausa and Yoruba words that no speaker has checked yet; v8 two
   clinical reviews, of v6 and v7: the everyday ways of writing all ten classes that both
   missed, more medicines and brands, and an exclusion after words that also say something
-  ordinary: "O Rh positive", "IVF N/S", "hit by a car", "BP 112/40"). A word that is also
+  ordinary: "O Rh positive", "IVF N/S", "hit by a car", "BP 112/40"; v9 the four classes
+  of 2 January 2027). In v9 what is only looked for counts as the illness (a PSA, a biopsy, a
+  Pap smear, an EEG), a febrile convulsion counts as epilepsy and G6PD as a genetic illness,
+  and **any line of family history counts, whatever it says** ("FHx nil", the printed heading
+  too): those are the illnesses of people nobody asked. So a full clerking sheet rarely
+  teaches; prescriptions, request forms and results still do. A word that is also
   a place, a person or a hospital is not listed alone (Aro only where it means the
   psychiatric hospital): it would silence every page of that hospital. Two are: Depo, the
   everyday word for the injection and also a man's name, and Oyun, Yoruba for pregnancy and
@@ -14917,7 +14923,8 @@ always counts against it. Nothing is learned from:
   medicine or complaint ("10/40 Tab folic acid", "10/40 daily vomiting"). **A smear with its result is sensitive whatever it is
   of, a malaria smear too** ("MP smear neg"), unless the result is "for MP" or "for malaria":
   it is often all that finds another result in the same line. The six
-  new classes were agreed by the owner and the DPO, 28 December 2026; 0172 itself is
+  new classes of v4 were agreed by the owner and the DPO, 28 December 2026, the four of v9 by
+  the owner, 2 January 2027; 0172 itself is
   not signed yet. **The list is not enough by itself**: every review of it so far found
   words it missed, and what it misses is kept. Before the switch is turned on for real
   records the owner and the DPO decide what goes with it (staff marking such a document,
@@ -15280,7 +15287,7 @@ nothing behind. ocr-api's own check is the wider one, as it also looks a medicin
 diagnosis's name up on its lists and finds a sensitive medicine a letter out, so the
 database takes its word. That is remembered without any content: the review keeps no
 mark, and a later review of the same document then records nothing either. The
-sensitive-class list is `hid.ocr.sensitive/v8` (section 57), the same in ocr-api and
+sensitive-class list is `hid.ocr.sensitive/v9` (section 57), the same in ocr-api and
 in `ocr.learning_value_sensitive`, and is not to be relied on alone.
 
 **Observations carry the reading's facts.** Each 0172 observation may now carry

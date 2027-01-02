@@ -157,7 +157,9 @@ v5 to v8 widen the word list after the reviews of 2026-12-28 (v8 also leaves alo
 is ordinary beside such a word, and lists no place, person or hospital alone but Depo and Oyun); v4 added
 six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
 fertility, violence, dependence, self-harm), agreed by the owner and the DPO,
-28 December 2026. The check (`sensitivity-check.ts`) looks at every text of the
+28 December 2026; v9 four more (cancer, genetic and family illness, epilepsy,
+erectile dysfunction), the owner's answer of 2 January 2027. Any line of family
+history counts, an empty one too. The check (`sensitivity-check.ts`) looks at every text of the
 review and its reading, 4 ms at a time so that other requests are served in
 between; past its limits it answers `too_large` and nothing is recorded. Change
 the list and 0172's copy together:

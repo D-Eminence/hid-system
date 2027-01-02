@@ -1,6 +1,6 @@
 /**
  * Sensitive classes the OCR learning rules never cover (owner decision Q43 of 2026-11-11): ARVs and HIV, TB,
- * psychiatric, sickle cell, and since v4 six more (below). A reading holding any item of these classes stores no
+ * psychiatric, sickle cell, since v4 six more and since v9 four more (below). A reading holding any item of these classes stores no
  * correction observation (0172), no reading correction (0174) and shows no suggestion (0173), for the whole document:
  * the check is deliberately broad, and a false alarm only means one document teaches nothing.
  *
@@ -12,7 +12,7 @@
  * antidepressants, N06B psychostimulants; sickle cell disease: hydroxycarbamide, voxelotor, crizanlizumab,
  * L-glutamine; and their brand names in common use (v2, review of 2026-11-12: a reading that says only "Truvada 1 tab
  * daily" names no generic). Diagnoses by ICD-11 code: HIV 1C60-1C62, TB 1B10-1B14, chapter 06 (mental, behavioural or
- * neurodevelopmental), sickle cell 3A51. v3 (2026-12-26) extended the word list with shorthand in common use on
+ * neurodevelopmental), sickle cell 3A51; the codes of v9's classes are on SENSITIVE_ICD_PREFIXES. v3 (2026-12-26) extended the word list with shorthand in common use on
  * Nigerian records.
  *
  * v4 (2026-12-27, the clinical and the database review of the pull request):
@@ -57,6 +57,18 @@
  * THE LIST IS NOT ENOUGH BY ITSELF: each review found words the one before had missed, and the next one will. Before
  * the switch is turned on for real records the owner and the DPO decide whether what it misses is acceptable, or whether
  * staff mark such documents or only named kinds of document are taken.
+ * v9 (2027-01-02): FOUR MORE CLASSES, the owner's answer of that day: cancer; genetic and family illness;
+ * epilepsy; erectile dysfunction. Each with its medicines and brands, tests, treatments and everyday words.
+ * Choices made on the broad side, easy to take back one by one:
+ * - what is only looked for counts as the illness (a PSA, a biopsy, histology, a Pap smear, a breast lump, an EEG, a
+ *   karyotype), as a test for HIV always did;
+ * - a convulsion counts as epilepsy, a child's febrile one too, and G6PD as a genetic illness;
+ * - THE FAMILY'S ILLNESSES ARE ANY LINE OF FAMILY HISTORY, whatever it says ("FHx: DM", "FHx nil", the printed heading
+ *   of a clerking sheet): they are the illnesses of people nobody asked. So a full clerking sheet rarely teaches, and
+ *   prescriptions, request forms and results, which have no such line, still do;
+ * - medicines used for other illnesses too are in (methotrexate, phenobarbital, sildenafil, testosterone).
+ * Left out as too ambiguous: fits and fitting alone, ED alone (also the emergency department), METs, Ca alone (also
+ * calcium), chop, gabapentin and pregabalin (mostly for pain), finasteride and an enlarged prostate, cerebral palsy.
  * Some words are broad on purpose ("determine", "evacuation", "PID", which is also a patient's number): a false alarm
  * means one document teaches nothing, a miss keeps something private. Never add AS, SS or AC alone: "as" is an
  * ordinary word, and "genotype" covers them on a laboratory form.
@@ -67,11 +79,13 @@ import { withoutSalts } from './listed-names';
 import { LAB_ENTRIES } from './lists/lab-list';
 import { letterCount } from './lists/list-match';
 
-export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v8';
+export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v9';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell'
   // v4: these six, agreed by the owner and the DPO, 28 December 2026 (above).
-  | 'hepatitis' | 'sexual_infection' | 'pregnancy' | 'violence' | 'dependence' | 'self_harm';
+  | 'hepatitis' | 'sexual_infection' | 'pregnancy' | 'violence' | 'dependence' | 'self_harm'
+  // v9: these four, the owner's answer of 2 January 2027 (above).
+  | 'cancer' | 'genetic_family' | 'epilepsy' | 'sexual_function';
 
 /** Generic names (lower case, as the drug list spells them) in each class. */
 export const SENSITIVE_GENERICS: Readonly<Record<SensitiveClass, readonly string[]>> = {
@@ -104,6 +118,25 @@ export const SENSITIVE_GENERICS: Readonly<Record<SensitiveClass, readonly string
   violence: [],
   dependence: ['methadone', 'buprenorphine', 'naltrexone', 'disulfiram', 'acamprosate', 'naloxone'],
   self_harm: [],
+  cancer: ['anastrozole', 'exemestane', 'fulvestrant', 'tamoxifen', 'bicalutamide', 'flutamide', 'nilutamide',
+    'enzalutamide', 'apalutamide', 'abiraterone', 'degarelix', 'goserelin', 'leuprorelin', 'leuprolide',
+    'triptorelin', 'buserelin', 'megestrol', 'diethylstilbestrol', 'stilboestrol', 'bleomycin', 'busulfan', 'busulphan', 'capecitabine',
+    'carboplatin', 'cisplatin', 'oxaliplatin', 'chlorambucil', 'chlormethine', 'mechlorethamine', 'cyclophosphamide', 'ifosfamide',
+    'melphalan', 'bendamustine', 'lomustine', 'carmustine', 'temozolomide', 'dacarbazine', 'procarbazine',
+    'cytarabine', 'azacitidine', 'decitabine', 'gemcitabine', 'fludarabine', 'cladribine', 'fluorouracil',
+    'mercaptopurine', 'tioguanine', 'thioguanine', 'methotrexate', 'pemetrexed', 'daunorubicin', 'doxorubicin', 'epirubicin',
+    'idarubicin', 'mitoxantrone', 'mitomycin', 'actinomycin', 'asparaginase', 'pegaspargase', 'docetaxel',
+    'paclitaxel', 'cabazitaxel', 'etoposide', 'irinotecan', 'topotecan', 'vinblastine', 'vincristine', 'vinorelbine',
+    'eribulin', 'imatinib', 'nilotinib', 'dasatinib', 'erlotinib', 'gefitinib', 'osimertinib', 'lapatinib',
+    'sorafenib', 'sunitinib', 'ibrutinib', 'palbociclib', 'ribociclib', 'olaparib', 'bortezomib', 'lenalidomide',
+    'thalidomide', 'trastuzumab', 'pertuzumab', 'bevacizumab', 'rituximab', 'cetuximab', 'pembrolizumab', 'nivolumab',
+    'atezolizumab', 'mitotane', 'mesna', 'filgrastim', 'zoledronic acid'],
+  genetic_family: [],
+  epilepsy: ['phenytoin', 'phenobarbital', 'phenobarbitone', 'primidone', 'ethosuximide', 'levetiracetam',
+    'brivaracetam', 'topiramate', 'oxcarbazepine', 'eslicarbazepine', 'vigabatrin', 'lacosamide', 'clobazam',
+    'zonisamide', 'perampanel', 'rufinamide', 'paraldehyde'],
+  sexual_function: ['sildenafil', 'tadalafil', 'vardenafil', 'avanafil', 'dapoxetine', 'alprostadil', 'yohimbine',
+    'testosterone'],
 };
 
 /**
@@ -144,6 +177,18 @@ export const SENSITIVE_BRANDS: Readonly<Record<SensitiveClass, readonly string[]
   violence: [],
   dependence: ['suboxone', 'subutex', 'antabuse', 'campral'],
   self_harm: [],
+  cancer: ['zoladex', 'casodex', 'nolvadex', 'arimidex', 'aromasin', 'xeloda', 'herceptin', 'glivec', 'gleevec',
+    'taxol', 'taxotere', 'endoxan', 'cytoxan', 'adriamycin', 'adriblastina', 'lupron', 'eligard', 'decapeptyl',
+    'zometa', 'avastin', 'zytiga', 'xtandi', 'mabthera', 'rituxan', 'faslodex', 'leukeran', 'myleran', 'alkeran',
+    'velcade', 'revlimid', 'nexavar', 'sutent', 'tarceva', 'iressa', 'keytruda', 'opdivo', 'tecentriq', 'kadcyla',
+    'perjeta', 'ibrance', 'tasigna', 'sprycel', 'eloxatin', 'gemzar', 'camptosar', 'campto', 'oncovin', 'hycamtin',
+    'temodal', 'temodar', 'purinethol', 'imbruvica', 'lynparza', 'tagrisso', 'erleada', 'holoxan', 'navelbine',
+    'neupogen'],
+  genetic_family: [],
+  epilepsy: ['epanutin', 'dilantin', 'keppra', 'levipil', 'gardenal', 'topamax', 'trileptal', 'frisium', 'zarontin',
+    'sabril', 'vimpat', 'mysoline', 'fycompa', 'briviact'],
+  sexual_function: ['viagra', 'cialis', 'levitra', 'kamagra', 'penegra', 'vigora', 'caverta', 'caverject', 'spedra',
+    'priligy', 'sustanon', 'nebido'],
 };
 
 /** ICD-11 code prefixes in each class (codes from the diagnosis list's ICD11_TITLES). */
@@ -158,6 +203,10 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
   violence: ['PJ2'],
   dependence: ['6C4'],
   self_harm: ['MB23', 'PC', 'PD'],
+  cancer: ['2A', '2B', '2C', '2D', '2E0', '2E2', '2E6'],
+  genetic_family: ['3A10', '3B10', '3B11', '3B12', '5C5', '8C70', 'LD2', 'LD4', 'QC6'],
+  epilepsy: ['8A6'],
+  sexual_function: ['HA0', 'HA4'],
 };
 
 /**
@@ -460,6 +509,79 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'kashe kan(?:sa|ta)', 'igbu onwe', 'rat killer', 'od of (?:pcm|paracetamol|panadol|tabs?|tablets|pills?|drugs?)',
   'took (?:many|several|plenty|a lot of|handful of) (?:tab|pill|cap|drug|med)[a-z]*',
   'thoughts? of (?:death|dying|ending)', 'no (?:wish|desire|will) to live', '(?:not|no longer) want(?:s|ed)? to live',
+  // v9, cancer, and what is looked for to find it.
+  'cancer[a-z]*',
+  'ca (?:of |in |the |l |r |lt |rt |left |right )*(?:breast|cx|cervi[a-z]*|prost[a-z]*|colon|colorect[a-z]*|rect[a-z]*|stomach|gastric|liver|hepatic|lungs?|ovar[a-z]*|panc[a-z]*|bladder|kidney|renal|o?esoph[a-z]*|thyroid|laryn[a-z]*|nasoph[a-z]*|tongue|penis|penile|vulva[a-z]*|endomet[a-z]*|uter[a-z]*|gall ?bladder|tonsil|parotid|skin|mouth|oral)',
+  '(?:breast|cervical|cx|prostat(?:e|ic)|gastric|colon(?:ic)?|rectal|colorectal|ovarian|lung|hepatocellular|hepatic|pancreatic|laryngeal|o?esophageal|endometrial|vulval|penile|nasopharyngeal) ca(?! ?[:=0-9])',
+  'ca[ -]{0,2}(?:125|15[-. ]?3|19[-. ]?9|27[.]29|72[-.]4)(?![0-9])', '[a-z]*carcin[a-z]*',
+  '(?:adeno|chorio|cholangio)[- ]?ca', 'hepatoma[a-z]*', 'hcc', 'n?sclc', '[bs]cc', 'dcis',
+  'cin[ -]?(?:[1-3]|i{1,3})', '(?:pre)?malignan[a-z]*(?! (?:hypertens|htn|hyperth|hyperpyr|malaria|tertian|otitis))',
+  'neoplas[a-z]*', 'tumou?r[a-z]*(?! necro)', 'oncolog[a-z]*', 'onco (?:clinic|unit|ward|dept|team|centre|center)',
+  'metasta[a-z]*', '(?:liver|lung|bone|brain|spin(?:e|al)|hepatic|pulmonary|nodal|distant|skeletal) mets?',
+  '[a-z]*lymphoma[a-z]*', 'leu[kc]a?emi[a-z]*', '[a-z]*sarcoma[a-z]*', '[a-z]*myeloma[a-z]*', 'melanoma[a-z]*',
+  '[a-z]*blastoma[a-z]*', '[a-z]*gliomas?',
+  '(?:astrocytom|meningiom|seminom|teratom|craniopharyngiom|mesotheliom|insulinom|thymom|ph?a?eochromocytom)a[a-z]*',
+  'burkitt[a-z\']*', '(?:non[- ]?)?hodgkin[a-z\']*', 'nhl', '[ac]ml', 'cll', 'myelodysplas[a-z]*', 'myelofibro[a-z]*',
+  'polycyth[a-z]* (?:rubra )?vera', 'chemo(?:[- ]?rad[a-z]*|port|[- ]?thera?p[a-z]*)?', 'radio[- ]?therap[a-z]*',
+  'brachytherap[a-z]*', 'radiation (?:therapy|treatment|oncology)', 'mastectom[a-z]*', 'lumpectom[a-z]*',
+  'orchid?ectom[a-z]*', 'breast (?:lump|mass|nodule|biops|ulcer|lesion)[a-z]*',
+  '(?:lump|mass|nodule|growth)s? (?:in|on|of) (?:the |her |his |my |l |r |lt |rt |left |right )*breasts?',
+  'peau d\'? ?orange', 'mammogra[a-z]*', '(?:bi|pi)[- ]?rads?', 'gleason[a-z\']*',
+  'pap(?:anicolaou)?\'?s? (?:smear|test)[a-z]*', 'vili',
+  'via[: ]{1,2}(?:[+-] ?ve|pos[a-z]*|neg[a-z]*|test|screen[a-z]*)', 'colposcop[a-z]*', 'll?etz', 'leep',
+  'cervical (?:screen|smear|cytol)[a-z]*', 'biops[a-z]*', 'histo(?:log|path)[a-z]*', 'fnac?', 'cytolog[a-z]*',
+  'marrow (?:asp|biops|exam|transpl)[a-z]*', 'psa', 'prostat(?:e|ic)[- ]{0,3}specific', 'cea', 'afp',
+  'alpha[- ]?fo?eto[- ]?protein[a-z]*', 'bence[- ]?jones', 'palliat[a-z]*', 'hospice', 'terminal(?:ly)? ill[a-z]*',
+  '(?<![0-9])5[- ]?fu', 'mtx', 'r[- ]?chop', 'chop (?:chemo[a-z]*|regimen|protocol|cycles?|x ?[0-9])',
+  '(?:folfox|folfiri|folfirinox|capox|xelox|abvd|beacopp|cmf)', 't[0-4][a-d]? ?n[0-3x][a-c]? ?m[01x]', 'figo',
+  '(?:stage|stg) (?:i{1,3}|iv|[1-4])[abc]? (?:ca|disease)', 'fungating',
+  'suspicious (?:mass|lesion|lump|node|nodule)[a-z]*', 'space[- ]?occupying', 'icsol',
+  '[a-z]{3,}(?:tinib|ciclib|parib|rubicin|taxel|plas?tin)', 'jejere', '(?:ciwon|cutar) (?:daji|kansa|sankara)',
+  'sankarar (?:mama|nono|jini|mahaifa)', 'oria kansa',
+  // v9, genetic and family illness.
+  'genetic[a-z]*', 'heredit[a-z]*', 'inherit[a-z]*', 'familial', 'consanguin[a-z]*', 'congenital[a-z]*', 'inborn',
+  'birth defects?', 'trisom[a-z]*', 'chromosom[a-z]*', 'karyotyp[a-z]*',
+  '(?:down|turner|edward|patau|noonan|angelman|klinefelter|marfan|lynch|li[- ]fraumeni|alport)(?:\'?s)? (?:syndrome|synd|sy)',
+  'mongol(?:ism|oid)', 'klinefelter[a-z\']*', 'marfan[a-z\']*', 'fragile[- ]x', 'prader[- ]willi',
+  'huntington\'?s? (?:disease|chorea)', 'wilson\'?s? disease', 'ha?emophilia(?:c|cs)?', 'von ?willebrand[a-z\']*',
+  'vwd', 'factor (?:viii|ix|8|9)', 'g[- ]?6[- ]?p[- ]?d[a-z]*', 'glucose[- ]6[- ]phos[a-z]*', 'favism',
+  'spherocyt[a-z]*', 'cystic fibrosis', 'phenylketonuria', 'pku', 'galactosa?emia', 'ha?emochromatosis',
+  'porphyri[a-z]*', 'gaucher[a-z\']*', 'tay[- ]sachs', 'albin(?:o|os|ism)', 'achondroplas[a-z]*', 'dwarfism',
+  'osteogenesis imperfecta', 'ehlers[- ]?danlos', '(?:muscular|myotonic) dystroph[a-z]*', 'duchenne[a-z\']*',
+  'spinal muscular atrophy', 'neurofibromatos[a-z]*', 'nf[- ]?[12]', 'tuberous sclerosis', 'retinitis pigmentosa',
+  'polycystic kidney', 'a[dr]?pkd', 'xeroderma', 'friedreich[a-z\']*', 'charcot[- ]marie', '(?:x|sex)[- ]linked',
+  'autosomal', 'brca[- ]?[12]?', 'mutat[a-z]*', 'genes? (?:test|therap|mutat|defect|analys|panel|xpert sickle)[a-z]*',
+  'genom[a-z]*', 'dna[: ]{1,2}(?:test|analys|result|profil|sequenc|match)[a-z]*', 'paternity',
+  'carrier (?:status|test|screen|state)[a-z]*', 'dysmorph[a-z]*', 'syndromic', 'ambiguous genitalia',
+  'intersex[a-z]*', 'f/?m?/?hx', 'f/?m?h ?[:=-]{1,2} ?[a-z]*', 'f[&/ ]{0,2}m?[&/ ]{0,2}s[&/ ]{0,2}hx',
+  'family(?: (?:and|&|/|medical|med|social|health|drug))*[ /&]{1,2}(?:hx|h/o|histor[a-z]*|background|illness[a-z]*|diseases?|traits?)',
+  'family members? (?:with|who|has|have|had|is|are|suffer|diagnos|died)[a-z]*',
+  '(?:runs?|running|hx|history|h/o|common|known) in (?:the |her |his |their )?family',
+  '(?:mother|father|mum|dad|brother|sister|sibling|twin|parent|uncle|aunt|cousin|grand ?(?:mother|father|parent|ma|pa))s? (?:(?:is|was|are|were|has|have|had|both|also|a|an|the|known|with|who|on|suffer(?:s|ed)? from) ){1,5}(?:diabet[a-z]*|hypertens[a-z]*|dm|htn|asthma[a-z]*|strokes?|cva|ckd|(?:kidney|heart|renal|liver) (?:disease|failure|problem)|similar (?:illness|condition|complaint|problem|disease|history)[a-z]*)',
+  '(?:mother|father|mum|dad|brother|sister|sibling|twin|parent|uncle|aunt|cousin|grand ?(?:mother|father|parent|ma|pa))s? (?:[a-z]+ )?(?:died|dead|deceased)(?: [a-z0-9]+){0,3} (?:of|from|due to|following|after) [a-z]*',
+  '(?:first|1st|second|2nd) cousins?', 'cousin marriage', 'arun idile', '(?:ciwon|cutar) gado',
+  // v9, epilepsy, seizures and convulsions.
+  '(?:anti[- ]?)?epil[ei]p[a-z]*', 's(?:ei|ie|e)[sz]i?ures?', 'seizing', '(?:anti[- ]?)?convuls[a-z]*',
+  '(?:post|inter)?[- ]?ictal', 'tonic[- /]{0,3}clonic', 'gtcs?', 'myoclon[a-z]*', 'grand[- ]?mal', 'petit[- ]?mal',
+  'absence attacks?', 'todd\'?s? par[a-z]*', 'eeg', 'electro[- ]?encephalo[a-z]*', 'aeds?',
+  '(?:had|has|having|have|h/o|hx of|history of|c/o|of|multiple|recurrent|several|frequent|nocturnal|febrile|further|more|[0-9]+x?) fits',
+  'no fits', 'fits? (?:x ?[0-9]|since|disorder|attacks?|episodes?|last (?:night|week|month|year))',
+  'had (?:a|an|another|one|first) (?:epileptic |single )?fit',
+  'fitting (?:child|baby|episodes?|attacks?|x ?[0-9]|since)',
+  '(?:was|is|still|been|started|stopped|actively|child|baby|pt|patient) fitting(?! (?:well|snug|proper|him|her|in))',
+  'jerking', 'jerky movements?', 'up[- ]?rolling of (?:the )?eyes?',
+  'foam(?:ing|y)? (?:at|from|in) (?:the |his |her )?mouth', 'phenob(?:arb[a-z]*)?', 'lev[a-z]*racetam',
+  'phen[iy]to[iy]n[a-z]*', 'luminal [0-9]+ ?m?g?', 'cbz', 'vpa', 'warapa', 'farfa.iya', 'akwukwu', 'aisan giri',
+  // v9, erectile dysfunction and sexual function.
+  'erectile[a-z]*', 'erections?', 'impoten[a-z]*',
+  'sexual(?:ly)? (?:dysfunc|function|weak|perform|inadequ|satisf|debil|drive|desire|arous|problem|difficult)[a-z]*',
+  'ejacul[a-z]*', 'libido', 'peyronie[a-z\']*', 'an?orgasm[a-z]*', 'orgasm[a-z]*', 'weak (?:penis|manhood)',
+  'manhood', '(?:penis|penile) (?:weak|dysfunc|implant|prosthe|pump|inject|doppler)[a-z]*', 'pde[- ]?5[a-z]*',
+  'iief(?:-?5)?', 'hypogonad[a-z]*', 'androlog[a-z]*', '[a-z]+denafil[a-z]*', 'aphrodisiac[a-z]*',
+  '(?:c/o|known|dx|diagnosis|diagnosed|chronic|severe|mild|has|with|treat[a-z]*|drugs? for) ed(?! (?:visit|dept|department|attend|review|physician|doctor|nurse|admission|staff|team|triage|protocol)[a-z]*)',
+  'ed (?:x ?[0-9]|2o|2[a-z]{0,2} to|secondary|sec to|due to|drugs?|meds?)',
+  'man ?power (?:drugs?|medicines?|meds?|tabs?|tablets?|pills?|capsules?)', 'burantashi', 'karfin maza[a-z]*',
+  '(?:no|not|doesn\'?t) (?:dey |de )?(?:stand|ris|erect)(?:e|ing)? (?:well|again|at all|for bed|properly)',
 ];
 
 /** A brand as a pattern: its space or hyphen optional ("Duovir-N", "Duovir N", "DuovirN"). */
@@ -562,9 +684,13 @@ class NearIndex {
 }
 
 const CODE_OF_TITLE = new Map(ICD11_TITLES.map(([title, code]) => [title, code]));
+/** Listed titles of v9's classes that have no code on the list. ("Tuberculosis" has none either and stays out: "TB" beside
+ * a figure is total bilirubin.) */
+const SENSITIVE_TITLES: readonly string[] = ['Epilepsy or seizures', 'Malignant neoplasms of breast'];
 const LISTED = [
   ...DRUG_ENTRIES.map(({ key, value }) => ({ key, sensitive: isSensitiveGeneric(value.generic) })),
-  ...DIAGNOSIS_ENTRIES.map(({ key, target }) => ({ key, sensitive: isSensitiveCode(CODE_OF_TITLE.get(target)) })),
+  ...DIAGNOSIS_ENTRIES.map(({ key, target }) => ({ key,
+    sensitive: isSensitiveCode(CODE_OF_TITLE.get(target)) || SENSITIVE_TITLES.includes(target) })),
   ...LAB_ENTRIES.map(({ key }) => ({ key, sensitive: textIsSensitive(key) })),
 ];
 const SENSITIVE_LISTED = LISTED.filter((entry) => entry.sensitive).map((entry) => entry.key);
@@ -575,7 +701,7 @@ const ORDINARY_LISTED = LISTED.filter((entry) => !entry.sensitive).map((entry) =
  * Complera, depression): with every ordinary word of the lists, no slip is guessed for them.
  */
 const ORDINARY_LOOKALIKES = ['moderate', 'ability', 'ambient', 'storing', 'italian', 'concert', 'compiler',
-  'expression', 'repression'];
+  'expression', 'repression', 'generic', 'familiar', 'ejection'];
 const ORDINARY_WORDS = new Set([...ORDINARY_LOOKALIKES,
   ...ORDINARY_LISTED.flatMap((name) => name.split(/[^a-z]+/)).filter((word) => !textIsSensitive(word))]);
 
@@ -584,7 +710,10 @@ const CONDITION_WORDS = ['pregnancy', 'pregnant', 'miscarriage', 'abortion', 'ec
   'antenatal', 'postnatal', 'stillbirth', 'contraceptive', 'contraception', 'depression', 'schizophrenia', 'psychosis',
   'psychiatric', 'dementia', 'delirium', 'tuberculosis', 'retroviral', 'antiretroviral', 'hepatitis', 'chlamydia',
   'syphilis', 'gonorrhoea', 'gonorrhea', 'trichomoniasis', 'genotype', 'cannabis', 'marijuana', 'cocaine', 'alcoholic',
-  'alcoholism', 'suicide', 'suicidal', 'overdose', 'assault'];
+  'alcoholism', 'suicide', 'suicidal', 'overdose', 'assault', 'carcinoma', 'malignancy', 'leukaemia',
+  'leukemia', 'lymphoma', 'metastasis', 'metastatic', 'chemotherapy', 'radiotherapy', 'oncology', 'mastectomy', 'histology',
+  'genetic', 'hereditary', 'familial', 'congenital', 'haemophilia', 'hemophilia', 'epilepsy', 'epileptic', 'seizure',
+  'seizures', 'convulsion', 'convulsions', 'convulsing', 'erectile', 'impotence', 'impotent', 'ejaculation'];
 
 const NEAR_WORDS = new NearIndex([...GENERIC_NAMES, ...CONDITION_WORDS, ...Object.values(SENSITIVE_BRANDS).flat(),
   ...SENSITIVE_LISTED].filter((name) => /^[a-z]+$/.test(name)), ORDINARY_WORDS);
