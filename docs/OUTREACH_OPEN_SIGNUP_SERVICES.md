@@ -59,7 +59,10 @@ outreach-api: `CreateRegistrationCaseDto` takes `consent { textVersion, language
 guardian's name under 18 and notes of 1000 characters at most (280 before 0118); the consent row is written in the same SERIALIZABLE
 transaction. Phones are normalised to E.164 (`0801...` is `+234801...`). A registration in a campaign answers
 `possibleDuplicate`: the same phone (of two people of 18 or over: a person under 18 usually has the parent's),
-or the same name and age. `link-existing` refuses 403 `OUTREACH_TENANT_NO_HEALTH_ID_LINK` at an outreach group. Database
+or the same name and age. It is asked after the registration is saved, so two people who register the same person at the
+same moment may both be told. The answer goes without it when it can't be read within 2 seconds, and when the same
+request is sent again.
+`link-existing` refuses 403 `OUTREACH_TENANT_NO_HEALTH_ID_LINK` at an outreach group. Database
 refusals answer 423 `OUTREACH_ORGANISER_SUSPENDED` and 422 for consent (`OUTREACH_CONSENT_REQUIRED`), guardian
 (`OUTREACH_CONSENT_GUARDIAN_REQUIRED`), campaign and notes. A new group's campaign goes Active with no check first.
 `GET .../campaigns/governance` adds `organiserStatus` (`not_outreach_group|unverified|suspended|unknown`):

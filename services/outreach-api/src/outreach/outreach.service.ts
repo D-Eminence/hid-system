@@ -35,6 +35,9 @@ interface IdempotencyRow { request_sha256: string; registration_case_id: string 
 const HAS_SCREENING = `exists (select 1 from outreach.registration_screenings screening
   where screening.registration_case_id=registration_cases.id) as has_screening`;
 
+/** How long a new registration's answer waits for possibleDuplicate once it is saved. */
+const DUPLICATE_HINT_BUDGET_MS = 2_000;
+
 /** A screening save's answer: 201 for the first save, 200 for an update or a replay. */
 export interface ScreeningSaveResult { status: 200 | 201; screening: RegistrationScreening }
 
@@ -128,9 +131,12 @@ export class OutreachService {
     if (isOutreachTenant(context)) this.assertTenantRegistration(normalized);
     else if (holdsCommunityHealthWorker(context)) this.assertRegistrationConsent(normalized);
     const digest = requestDigest('outreach.registration-case.create', normalized);
+    let registered: OutreachRegistrationCase;
+    let repeated = false;
     try {
-      return await this.database.withTransaction(context, async (client) => {
+      registered = await this.database.withTransaction(context, async (client) => {
         const replay = await this.replay(client, context, 'registration_case_create', idempotencyKey, digest);
+        repeated = Boolean(replay);
         if (replay) return replay;
         if (normalized.campaignId) await this.assertCampaignAcceptsRegistration(client, normalized.campaignId, context);
         const inserted = await client.query<RegistrationRow>(`insert into outreach.registration_cases (
@@ -166,9 +172,7 @@ export class OutreachService {
             normalized.consent.method, normalized.consent.guardianName ?? null, context.membershipId]);
         }
         await this.audit.recordWithClient(client, context, 'outreach.registration-case.received', row.id);
-        const value = registrationCase(row);
-        if (!row.campaign_id) return value;
-        return { ...value, possibleDuplicate: await this.possibleDuplicate(client, row) };
+        return registrationCase(row);
       }, { isolationLevel: 'SERIALIZABLE' });
     } catch (error) {
       // Outside the transaction: a duplicate of a concurrent identical request
@@ -179,6 +183,29 @@ export class OutreachService {
       const rule = outreachRuleProblem(error);
       if (rule) throw rule;
       throw error;
+    }
+    return repeated ? registered : this.withDuplicateHint(registered, context);
+  }
+
+  /**
+   * Adds possibleDuplicate to the answer of a campaign's new registration; one sent again is answered as it was saved.
+   * It is asked after the registration is saved, in a transaction of its own: inside the SERIALIZABLE one it made all
+   * registrations of a campaign depend on each other, and PostgreSQL cancelled some until their attempts ran out. Only
+   * a hint, so when it can't be read, or takes too long, the answer goes without it: the registration stands, and the
+   * volunteer must not wait for a database that has stopped answering.
+   */
+  private async withDuplicateHint(registered: OutreachRegistrationCase,
+    context: DataAccessContext): Promise<OutreachRegistrationCase> {
+    if (!registered.campaignId) return registered;
+    try {
+      const possibleDuplicate = await withinBudget(this.database.withTransaction(context,
+        (client) => this.possibleDuplicate(client, registered, context.facilityId)), DUPLICATE_HINT_BUDGET_MS);
+      return { ...registered, possibleDuplicate };
+    } catch (error) {
+      this.logger.warn({ event: 'outreach.registration.duplicate-hint-failed', caseId: registered.id,
+        correlationId: context.correlationId,
+        exceptionType: error instanceof Error ? error.constructor.name : 'UnknownException' });
+      return registered;
     }
   }
 
@@ -226,14 +253,15 @@ export class OutreachService {
    * parent's, shared by brothers and sisters. Read as the caller, so it sees
    * only what the caller may see.
    */
-  private async possibleDuplicate(client: PoolClient, row: RegistrationRow): Promise<boolean> {
+  private async possibleDuplicate(client: PoolClient, registered: OutreachRegistrationCase,
+    facilityId: string): Promise<boolean> {
+    const { id, campaignId, phone, fullName, ageYears } = registered;
     const result = await client.query<{ found: boolean }>(`select exists (
         select 1 from outreach.registration_cases other
          where other.campaign_id=$1 and other.facility_id=$2 and other.id<>$3
            and ((other.phone is not null and other.phone=$4 and other.age_years>=18)
              or (lower(btrim(other.full_name))=lower(btrim($5)) and other.age_years=$6))
-      ) as found`, [row.campaign_id, row.facility_id, row.id, row.age_years < 18 ? null : row.phone,
-      row.full_name, row.age_years]);
+      ) as found`, [campaignId, facilityId, id, ageYears < 18 ? null : phone, fullName, ageYears]);
     return result.rows[0]?.found === true;
   }
 

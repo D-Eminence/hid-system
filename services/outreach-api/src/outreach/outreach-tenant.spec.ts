@@ -1,5 +1,8 @@
+import { inspect } from 'node:util';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { Logger } from '@nestjs/common';
+import { requestDigest } from '../common/idempotency';
 import type { DataAccessContext } from '../common/request-context';
 import { CreateRegistrationCaseDto, normalizeOutreachPhone } from './dto/create-registration-case.dto';
 import { OutreachService } from './outreach.service';
@@ -109,19 +112,23 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     expect(database.withTransaction).not.toHaveBeenCalled();
   });
 
-  it('writes the consent row in the same transaction and returns the duplicate hint', async () => {
+  it('writes the consent row in the same transaction, and asks for the duplicate hint after it', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [activeCampaign] })
       .mockResolvedValueOnce({ rows: [row] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ found: true }] });
-    const database = { withTransaction: jest.fn(async (_context, operation, options) => {
-      expect(options).toEqual({ isolationLevel: 'SERIALIZABLE' });
-      return operation({ query });
+    const asked: number[] = [];
+    const database = { withTransaction: jest.fn(async (_context, operation, _options?) => {
+      const value = await operation({ query });
+      asked.push(query.mock.calls.length);
+      return value;
     }) };
     const minor = { ...input, ageYears: 12, consent: { ...consent, method: 'guardian' as const, guardianName: 'Bisi Fictional' } };
     await expect(new OutreachService(database as never, audit as never, identity as never)
       .create(minor, 'tenant-key-0002', tenant)).resolves.toMatchObject({ id: ids.case, possibleDuplicate: true });
-    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    // Saving is SERIALIZABLE and reads nobody else's registration: otherwise a campaign's registrations cancel each other.
+    expect(database.withTransaction.mock.calls.map(([, , options]) => options)).toEqual([{ isolationLevel: 'SERIALIZABLE' }, undefined]);
+    expect(query.mock.calls.map(([sql]) => String(sql).includes('outreach.registration_cases other')).indexOf(true)).toBe(asked[0]);
     const consentCall = query.mock.calls.find(([sql]) => String(sql).includes('outreach.registration_consents'));
     // 0115's columns: registration_case_id, the facility, and the capturer as the request's own account.
     expect(String(consentCall?.[0])).toMatch(/registration_case_id,facility_id,consent_text_version,language,method,guardian_name,\s*captured_by_account_id,captured_by_membership_id/);
@@ -143,6 +150,82 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     expect(query.mock.calls.at(-1)?.[1]).toEqual([ids.campaign, ids.facility, ids.case, phone, 'Ada Fictional', age]);
   });
 
+  describe('the duplicate hint', () => {
+    const saved = { ...row, campaign_id: ids.campaign };
+    const service = (hint: () => Promise<unknown>, earlier: Record<string, unknown> | null = null) => {
+      const sent: string[] = [];
+      const withTransaction = jest.fn(async (_context, operation, options?) => operation({ query: jest.fn(async (sql: string, values: unknown[]) => {
+        if (!options) return hint();
+        sent.push(sql);
+        if (sql.includes('command_idempotency') && sql.startsWith('select')) {
+          return { rows: earlier ? [{ request_sha256: requestDigest('outreach.registration-case.create', normalizedInput), registration_case_id: values && ids.case }] : [] };
+        }
+        if (sql.includes('from outreach.campaigns')) return { rows: [activeCampaign] };
+        if (sql.startsWith('insert into outreach.registration_cases (')) return { rows: [saved] };
+        if (sql.includes('from outreach.registration_cases where id=$1')) return { rows: [earlier] };
+        return { rows: [] };
+      }) }));
+      return { sent, withTransaction, outreach: new OutreachService({ withTransaction } as never, audit as never, identity as never) };
+    };
+    const body = { ...input, consent };
+    const normalizedInput = { ...body, phone: null, operationalNotes: null };
+
+    it('isn\'t asked for a request sent again: it is answered as it was saved', async () => {
+      const hint = jest.fn(async () => ({ rows: [{ found: true }] }));
+      const again = service(hint, saved);
+      const answer = await again.outreach.create(body, 'tenant-key-0004', tenant);
+      expect(answer).toMatchObject({ id: ids.case });
+      expect(answer).not.toHaveProperty('possibleDuplicate');
+      expect(hint).not.toHaveBeenCalled();
+      expect(again.sent.filter((sql) => sql.startsWith('insert'))).toEqual([]);
+    });
+
+    it('isn\'t asked when the same request was saved meanwhile and the cancelled attempt is made again', async () => {
+      const hint = jest.fn(async () => ({ rows: [{ found: true }] }));
+      const first = service(hint);
+      const second = service(hint, saved);
+      const withTransaction = jest.fn(async (context, operation, options?) => {
+        await first.withTransaction(context, operation, options);
+        return second.withTransaction(context, operation, options);
+      });
+      const answer = await new OutreachService({ withTransaction } as never, audit as never, identity as never)
+        .create(body, 'tenant-key-0006', tenant);
+      expect(answer).not.toHaveProperty('possibleDuplicate');
+      expect(hint).not.toHaveBeenCalled();
+    });
+
+    it('is left out when it can\'t be read: the registration stands', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const broken = service(async () => { throw new Error('Ada Fictional +2348012345678'); });
+      const answer = await broken.outreach.create(body, 'tenant-key-0005', tenant);
+      expect(answer).toMatchObject({ id: ids.case });
+      expect(answer).not.toHaveProperty('possibleDuplicate');
+      expect(warn).toHaveBeenCalledTimes(1);
+      // inspect, not JSON.stringify: that writes an Error as {} and would let its text through.
+      expect(inspect(warn.mock.calls, { depth: null })).not.toMatch(/Ada|2348012345678/);
+      warn.mockRestore();
+    });
+
+    it('is waited for 2 seconds at most: a database that stops answering doesn\'t hold up a saved registration', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      jest.useFakeTimers();
+      try {
+        const silent = service(() => new Promise(() => undefined));
+        const answered = jest.fn();
+        const answer = silent.outreach.create(body, 'tenant-key-0007', tenant).then((value) => { answered(); return value; });
+        await jest.advanceTimersByTimeAsync(1_990);
+        expect(answered).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(20);
+        expect(answered).toHaveBeenCalledTimes(1);
+        await expect(answer).resolves.not.toHaveProperty('possibleDuplicate');
+        expect(warn.mock.calls).toEqual([[expect.objectContaining({ exceptionType: 'ReadBudgetExceeded' })]]);
+      } finally {
+        jest.useRealTimers();
+        warn.mockRestore();
+      }
+    });
+  });
+
   it('keeps a hospital registration without consent working as before', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ ...row, campaign_id: null }] })
       .mockResolvedValue({ rows: [] });
@@ -151,6 +234,8 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     await expect(new OutreachService(database as never, audit as never, identity as never)
       .create(withoutCampaign, 'hospital-key-0001', hospital)).resolves.toMatchObject({ id: ids.case });
     expect(query.mock.calls.some(([sql]) => String(sql).includes('registration_consents'))).toBe(false);
+    // And no duplicate hint: that is a campaign's.
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
   });
 
   // CHW-1 safeguards (owner's answer of 7 December 2026, "CHW defaults yes + safeguards yes"): any membership
