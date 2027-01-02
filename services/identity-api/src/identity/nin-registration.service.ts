@@ -805,7 +805,7 @@ export class NinRegistrationService {
           }
           const afterReview = underReview ? { afterReview: true, candidateCount: Number(row.candidate_count) } : {};
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
-          if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+          if ((existing.rowCount ?? 0) > 0) throw ninAlreadyLinked();
           // 0177: nobody is registered as new past a match they were not shown. Opening the case lists it (getCase).
           // 0182: one approval of a new patient at a time, with a NIN or without, and none beside a desk registration without a NIN
           // for the same date of birth, so each sees the patient the other made. These are the locks of
