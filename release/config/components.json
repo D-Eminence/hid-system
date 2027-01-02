@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0184",
-    "count": 185,
+    "last": "0224",
+    "count": 186,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -837,6 +837,10 @@
       {
         "name": "0184_outreach_registration_locks.sql",
         "sha256": "3ce2230a8ec071d358c9d951708191896223348524a05963a68601e7be5bf6e4"
+      },
+      {
+        "name": "0224_outreach_recorded_by.sql",
+        "sha256": "79a57fb9648678222cb92d4b2165a2c94c8a1110cce67de2a9337668da48340a"
       }
     ]
   },

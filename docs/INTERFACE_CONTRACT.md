@@ -4498,7 +4498,8 @@ draft (section 42), checked between steps 3 and 4.
 Decision (relayed in chat, 2026-11-11, ADR-045 option B): any staff member
 allowed to write campaigns (`outreach.campaign.write`) may create one and
 becomes its admin. Only that campaign's own admins can open or close it and
-add members. Identity authorizes `outreach.campaign.write` from this release
+add members; since 0224 a hospital's own administrator may add a clinician or
+nurse to it too (below). Identity authorizes `outreach.campaign.write` from this release
 on. Before, it refused it, because any holder could add themselves to any
 campaign, read its linked registrations, or close it.
 
@@ -4509,7 +4510,7 @@ POST /api/v1/outreach/registration-cases/campaigns                     # outreac
 POST /api/v1/outreach/registration-cases/campaigns/:campaignId/status  # outreach.campaign.write, If-Match, the campaign's admins
 GET  /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreach.campaign.read
 GET  /api/v1/outreach/registration-cases/campaigns/:campaignId/staff   # outreach.campaign.read
-POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreach.campaign.write, the campaign's admins
+POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreach.campaign.write, the campaign's admins, or the hospital's administrator (0224)
 ```
 
 **governance**
@@ -4536,11 +4537,27 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   are: see §48.9.
 
 **staff**
-- Answers `{ yourRole, people: [{ membershipId, name, campaignRole }] }`:
+- Answers `{ yourRole, mayAdd, people: [{ membershipId, name, campaignRole,
+  seesFollowUps? }] }`:
   - to a member of the campaign, its members by name;
   - to its admins, also every active staff membership at the facility that
-    could be added (`campaignRole` null).
-- A non-member gets `{ "yourRole": null, "people": [] }`.
+    could be added (`campaignRole` null);
+  - to the hospital's own administrator, a member or not (0224), its members
+    by name and the clinicians and nurses there who could be added
+    (`campaignRole` null), whoever else works there left out, at most 1000
+    people. Each of these also has `seesFollowUps`: whether that person may read
+    sensitive results there today. A member who has left is still listed, with
+    `false`. A campaign where no member has `true` has nobody who sees its
+    follow-ups;
+  - to that administrator, where they are also one of the campaign's admins: the
+    admins' list, with `seesFollowUps` on its members and on the clinicians and
+    nurses in it.
+- `mayAdd` says whom the caller may add: `staff` (the campaign's admins: any
+  active staff member, in any role), `clinicians` (the hospital's
+  administrator: the clinicians and nurses listed, as `health_worker` or
+  `enumerator`) or null (nobody). An API before 0224 leaves it out: then only
+  `yourRole` `admin` may add.
+- Any other non-member gets `{ "yourRole": null, "mayAdd": null, "people": [] }`.
 - `name` is the staff member's full name. Nothing else about a person is
   returned.
 
@@ -4552,10 +4569,30 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   nothing stops an admin from adding a community health worker as `admin`
   (who then sees the facility's staff list above); the screens offer it
   `health_worker` or `enumerator`.
-- A caller who is not one of the campaign's admins gets 403
+- The hospital's own administrator may add too (0224; the owner's decision of
+  2 January 2027), so that a campaign whose admins have all left is not
+  without anyone who sees its follow-ups:
+  - who: someone with the role `admin` or `org_admin` at that hospital or
+    clinic, for direct care. Not `org_admin_awaiting_review` (nobody has
+    checked that place yet), and nobody at an outreach group, where the
+    organiser and Health ID support do this;
+  - whom: an active clinician or nurse there who may read sensitive results.
+    Anyone else answers 422 `OUTREACH_STAFF_NOT_CLINICAL`. An administrator who
+    is a clinician or nurse there may add themself;
+  - whoever is added sees that campaign's people and sensitive results from
+    then on, as every clinician or nurse in it does. An administrator who is
+    neither sees no result through any of this;
+  - as `health_worker` or `enumerator`. `admin` answers 403
+    `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`: who runs the campaign stays its
+    admins' choice;
+  - to any campaign of that hospital, a closed one too: its follow-ups still
+    wait;
+  - the campaign's history and the audit row say who was added, in which role,
+    and that it was the hospital's administrator (`addedAs: "hospital_admin"`).
+- Any other caller who is not one of the campaign's admins gets 403
   `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`.
 - Someone who is not an active staff member at the facility gets 422
-  `OUTREACH_STAFF_NOT_AVAILABLE`.
+  `OUTREACH_STAFF_NOT_AVAILABLE` (the campaign's admins' answer).
 - Someone already in the campaign gets 409
   `OUTREACH_CAMPAIGN_MEMBER_EXISTS`. At an outreach group that is now the
   answer for every volunteer who joined by themselves (0178), whatever role is
@@ -4566,7 +4603,7 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 **Volunteers join by themselves (0178).** Owner's
 decision: at an outreach group the organiser no longer adds a volunteer to
 each campaign. A hospital's own outreach team is unchanged: its campaigns'
-admins still add people.
+admins still add people, and so does the hospital's administrator (0224).
 - Accepting an invitation adds the person as an `enumerator` to every campaign
   of that group that is not closed and has not ended, so they can register
   people straight away. A `planned` campaign counts; registering in it still
@@ -4793,7 +4830,9 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
   policies, so it also needs a direct-care session holding
   `outreach.campaign.read`; the campaigns update policy needs one already.
 - Restrictive policies on `outreach.campaign_members`:
-  - only a campaign's admins insert or delete its members;
+  - only a campaign's admins insert or delete its members (0224's
+    `outreach.add_campaign_clinician` inserts one for the hospital's
+    administrator, inside 0115's support run);
   - the creator may seed themself as the first admin of a campaign with no
     member yet.
 - `outreach.campaign_staff(uuid)` answers the staff list above. It is
@@ -5576,7 +5615,8 @@ registration's sex defaults to `unknown` and never changes, so `female`, `unknow
 
 `SensitiveTests`: `{ caseId, version, tests: [...] }`, `version` the set version (the highest row's), `tests` in
 the order above, each the entry's fields (`counsellorName` `null` when not given, `testerTrained` a boolean) plus `version` (the row's), `recordedAt`, `recordedByMembershipId` and
-`updatedAt`, and `followUpNeeded` and `followUpMissing` (48.8.1).
+`updatedAt`, `followUpNeeded` and `followUpMissing` (48.8.1), and `recordedByName`, `updatedByMembershipId` and
+`updatedByName` (48.8.2).
 
 Refusals (never with a result in them):
 
@@ -5658,7 +5698,7 @@ They are answered only: like `version` and `recordedAt`, a `PUT` body that carri
 - `limit` (1-100, default 50): the page size;
 - `before` (opaque): the previous page's `nextCursor`.
 
-`200 { items, total, nextCursor? }`, longest waiting first, then by `caseId`:
+`200 { items, total, nextCursor?, unattendedCampaigns? }`, longest waiting first, then by `caseId`:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -5671,6 +5711,7 @@ They are answered only: like `version` and `recordedAt`, a `PUT` body that carri
 | `items[].missing` | array, as `followUpMissing` | everything any of their unfinished results misses, in the fixed order |
 | `total` | number | everyone waiting that the query admits, not only this page |
 | `nextCursor` | string | only when there are more; stop when it is absent |
+| `unattendedCampaigns` | array of `{ campaignId, name }` | campaigns with people waiting whom nobody still active in them can see (48.8.2) |
 
 ```json
 {
@@ -5686,7 +5727,8 @@ They are answered only: like `version` and `recordedAt`, a `PUT` body that carri
     }
   ],
   "total": 12,
-  "nextCursor": "MTc5NzQ5ODAwMDAwMDAwMC4xMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDQ"
+  "nextCursor": "MTc5NzQ5ODAwMDAwMDAwMC4xMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDQ",
+  "unattendedCampaigns": [{ "campaignId": "123e4567-e89b-42d3-a456-426614174007", "name": "Fictional Market Day" }]
 }
 ```
 
@@ -5701,6 +5743,9 @@ redacted; a test the owner has since switched off stays on it. A campaign the se
 503 `OUTREACH_FOLLOW_UPS_BUSY` ("Many people are opening this list right now. Try again in a moment."): each task of
 the API runs two of these reads at a time, so that they never hold every database connection a save needs; the others
 wait their turn, and one that has waited 8 seconds is answered this.
+Through the gateway the browser gets the gateway's own 503 `UPSTREAM_UNAVAILABLE` instead, as for every 503 from
+Outreach (`gateway/nginx.conf.template`), so a website goes by the status and says that many people may be opening
+the list.
 One audit row per read (`outreach.sensitive-follow-ups.read`, resource type `outreach-sensitive-follow-ups`, the
 campaign asked for as the resource when given), with `{ campaignId }` only: never who was listed nor how many, since
 the audit trail is open to people who may not read these results.
@@ -5720,6 +5765,64 @@ For the website:
 Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollowUpQuery`, `OutreachSensitiveFollowUp`,
 `OutreachSensitiveFollowUpList`, `OutreachFollowUpField`); `followUpNeeded` and `followUpMissing` are optional on
 `OutreachSensitiveTest`, as an API before the list omits them.
+
+#### 48.8.2. Recorded by, and campaigns nobody attends (0224)
+
+Migration 0224 (`0224_outreach_recorded_by.sql`, a provisional number) adds five functions and nothing else: two for the
+answers below, and three for the hospital's administrator who adds a clinician or nurse to a campaign (section 40). Neither
+answer changes what may be saved, and an answer goes without either rather than fail.
+
+**Recorded by.** "Tested and counselled by" may be left empty, so each entry of `SensitiveTests`, from `GET` and `PUT
+.../sensitive-tests`, also says who saved it:
+
+| Field | Type | Rule |
+|---|---|---|
+| `recordedByName` | string \| null | the staff name behind `recordedByMembershipId`: who first saved this result |
+| `updatedByMembershipId` | uuid | the membership that saved the last change; `recordedByMembershipId` while `version` is 1 |
+| `updatedByName` | string \| null | the staff name behind it |
+
+Show, inside the person's sensitive tests section only:
+
+- "Recorded by `recordedByName`, `recordedAt`" on every entry;
+- "Last changed by `updatedByName`, `updatedAt`" under it when `version` is above 1 (somebody changed the entry after it
+  was first saved, perhaps the same person);
+- when the name is `null`, the date alone ("Recorded on ..."), never the membership id.
+
+It says who saved the result, not who did the test: someone may type in another's results, and `testerName` and
+`counsellorName` stay as they are, empty or not. Never fill them from these names, and never ask for a name because
+they are empty. Someone who has since left the hospital or group is still named. A result saved offline has the time it
+reached Health ID and the person who sent it. The names go to whoever may read the results
+(`outreach.sensitive-test.read`, for a registration the session can see) and to nobody else. They are answered only: a
+`PUT` body that carries any of these fields is refused as unknown fields (400 `VALIDATION_FAILED`).
+
+A name is `null` when it cannot be found, or could not be read just then: it is read after the save or the read has
+been committed, for 2 seconds at most, and each task of the API reads the names of one answer at a time, so nothing
+about a name can stop or undo a save, neither this one nor the next.
+
+**Campaigns nobody attends.** A campaign's registrations are seen by its members only, so when no one still active in it
+may read sensitive results, the people waiting there are in nobody's list. `unattendedCampaigns` on `GET
+/api/v1/outreach/sensitive-follow-ups` names those campaigns to everyone at the facility who may read the list: closed
+campaigns too, whatever the query, on every page. A campaign is on it when it holds at least one unfinished follow-up
+(the rule in 48.8.1) and has no member who may read sensitive results there today: they have left, their account or
+staff record is not active, their membership is on hold, or their role does not have the code (a receptionist's does
+not). Its people are neither in `items` nor in `total`. It leaves by itself once someone who may read results is added,
+or nothing there is unfinished. It names the campaign only, never how many wait there, who, or for which test.
+
+- `[]`: every campaign with someone waiting has somebody.
+- Absent: it could not be checked just then, or the API is older. Say nothing; it does not mean that there is none.
+- Otherwise say so above the list, also when the list is empty. The start is the same everywhere:
+  "Nobody in Fictional Market Day can see its follow-ups any more, and someone there is still waiting." Then:
+  - at a hospital: "Ask your hospital's administrator to add a clinician or nurse to that campaign." Health ID support
+    does not add people to a hospital's campaign (the owner's decision of 28 December 2026);
+  - in an outreach group: "Ask Health ID support to add someone from your group to that campaign." Everyone in a group
+    may read sensitive results, so nobody active is left in that campaign to do it, and support appoints a campaign
+    admin there (`identity.admin_appoint_outreach_campaign_admin`, 0115, for outreach groups only).
+
+  The hospital's administrator can do that without being in the campaign (section 40, `mayAdd`). To a caller who is that
+  administrator, say "Add a clinician or nurse to that campaign." instead, with a way to it.
+
+Client: `recordedByName`, `updatedByMembershipId` and `updatedByName` are optional on `OutreachSensitiveTest`, and
+`unattendedCampaigns` on `OutreachSensitiveFollowUpList` (`OutreachUnattendedCampaign`), as an API before 0224 omits them.
 
 ### 48.9. Results after a campaign's end (no migration)
 

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
 
-test('release accepts 185 retained filenames through 0184, including duplicate prefixes and the unused 0065 slot', async () => {
+test('release accepts 186 retained filenames through 0224, including duplicate prefixes and the unused 0065 slot', async () => {
   const configuration = await loadConfiguration();
-  assert.equal(configuration.components.migration.count, 185);
-  assert.equal(configuration.components.migration.last, '0184');
+  assert.equal(configuration.components.migration.count, 186);
+  assert.equal(configuration.components.migration.last, '0224');
   assert.ok(!configuration.components.migration.files.some(file => file.name.startsWith('0065_')));
   await verifyMachineConfiguration(configuration);
 });

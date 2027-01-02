@@ -239,10 +239,111 @@ describe('OutreachService campaign admins', () => {
   });
 
   it('refuses a non-admin adding a member, before looking the person up', async () => {
-    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [{ role: 'health_worker' }] });
-    await expect(service(query).addCampaignMember(ids.campaign, { membershipId: other, role: 'enumerator' }, context))
+    // On a database before 0224 nobody is asked whether they administer the hospital.
+    const before = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [{ role: 'health_worker' }] })
+      .mockResolvedValueOnce({ rows: [{ there: false }] });
+    await expect(service(before).addCampaignMember(ids.campaign, { membershipId: other, role: 'enumerator' }, context))
       .rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED' });
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(before).toHaveBeenCalledTimes(3);
+    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [{ role: 'health_worker' }] })
+      .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: false }] });
+    await expect(service(query).addCampaignMember(ids.campaign, { membershipId: other, role: 'enumerator' }, context))
+      .rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED',
+        message: 'Only this Outreach campaign\'s admins or the hospital\'s administrator can add members' });
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  describe('the hospital\'s own administrator, not in the campaign (0224)', () => {
+    const asAdministrator = () => jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: true }] });
+    const add = (query: jest.Mock, role: 'enumerator' | 'health_worker' | 'admin' = 'health_worker') =>
+      service(query).addCampaignMember(ids.campaign, { membershipId: other, role }, context);
+
+    it('adds a clinician or nurse, and the campaign\'s history says as whom', async () => {
+      const at = new Date('2027-01-02T09:00:00.000Z');
+      const query = asAdministrator().mockResolvedValueOnce({ rows: [{ id: 'm1' }] })
+        .mockResolvedValueOnce({ rows: [{ created_at: at }] }).mockResolvedValueOnce({ rows: [] });
+      await expect(add(query)).resolves.toEqual({ id: 'm1', campaignId: ids.campaign, membershipId: other,
+        role: 'health_worker', createdAt: at.toISOString() });
+      expect(query.mock.calls[4]).toEqual(['select outreach.add_campaign_clinician($1,$2,$3) as id', [ids.campaign, other, 'health_worker']]);
+      expect(query.mock.calls.filter(([sql]) => /insert into outreach\.campaign_members/u.test(String(sql)))).toEqual([]);
+      const event = query.mock.calls[6] as [string, unknown[]];
+      expect(event[0]).toContain("'campaign_member_added'");
+      expect(JSON.parse(String(event[1][4]))).toEqual({ membershipId: other, role: 'health_worker', addedAs: 'hospital_admin' });
+      // The audit row says it too: this addition came from outside the campaign.
+      expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context, 'outreach.campaign.member-added', ids.campaign, undefined,
+        { membershipId: other, role: 'health_worker', addedAs: 'hospital_admin' }]]);
+    });
+
+    it('makes nobody the campaign\'s admin', async () => {
+      const query = asAdministrator();
+      await expect(add(query, 'admin')).rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED' });
+      expect(query).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      ['someone who is no clinician or nurse there', 'OUTREACH_STAFF_NOT_CLINICAL', '23514', 422, 'OUTREACH_STAFF_NOT_CLINICAL'],
+      ['someone already in it', 'OUTREACH_CAMPAIGN_MEMBER_EXISTS', '23505', 409, 'OUTREACH_CAMPAIGN_MEMBER_EXISTS'],
+      ['someone added at the same moment', 'duplicate key value violates unique constraint', '23505', 409, 'OUTREACH_CAMPAIGN_MEMBER_EXISTS'],
+      ['a role taken back meanwhile', 'OUTREACH_HOSPITAL_ADMIN_REQUIRED', '42501', 403, 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED'],
+    ])('answers the database\'s refusal of %s', async (_who, message, sqlstate, status, code) => {
+      const query = asAdministrator().mockRejectedValueOnce(Object.assign(new Error(message), { code: sqlstate }));
+      await expect(add(query)).rejects.toMatchObject({ status, code });
+      expect(query).toHaveBeenCalledTimes(5);
+    });
+
+    it('passes on anything else that goes wrong, so it is tried again or said as a fault', async () => {
+      const busy = Object.assign(new Error('could not serialize access'), { code: '40001' });
+      await expect(add(asAdministrator().mockRejectedValueOnce(busy))).rejects.toBe(busy);
+    });
+
+    it('is asked only where this API may call all three functions: without them, or without the right to, the list and the refusal are as before', async () => {
+      const list = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ there: false }] });
+      await expect(service(list).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: null, mayAdd: null, people: [] });
+      const asked = String(list.mock.calls[2]?.[0]);
+      expect(asked).toContain("has_function_privilege(to_regprocedure(signature), 'EXECUTE')");
+      for (const signature of ['session_is_hospital_admin()', 'campaign_clinicians(uuid,uuid)', 'add_campaign_clinician(uuid,uuid,text)']) expect(asked).toContain(`'outreach.${signature}'`);
+      const adding = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ there: false }] });
+      await expect(add(adding)).rejects.toMatchObject({ status: 403, code: 'OUTREACH_CAMPAIGN_ADMIN_REQUIRED' });
+      expect([list, adding].map((query) => query.mock.calls.length)).toEqual([3, 3]);
+    });
+
+    it('sees who is in the campaign and whom they could add', async () => {
+      const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: true }] })
+        .mockResolvedValueOnce({ rows: [
+          { membership_id: 'left', display_name: 'Chidi Left', campaign_role: 'enumerator', sees_follow_ups: false },
+          { membership_id: other, display_name: 'Bayo Nurse', campaign_role: null, sees_follow_ups: true }] });
+      await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: null, mayAdd: 'clinicians', people: [
+        { membershipId: 'left', name: 'Chidi Left', campaignRole: 'enumerator', seesFollowUps: false },
+        { membershipId: other, name: 'Bayo Nurse', campaignRole: null, seesFollowUps: true }] });
+      expect(query.mock.calls[4]?.[0]).toContain('outreach.campaign_clinicians($1)');
+    });
+
+    it('keeps their own role beside it when they are in the campaign', async () => {
+      const mine = { membership_id: ids.membership, display_name: 'Ada Administrator', campaign_role: 'enumerator' };
+      const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [mine] })
+        .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: true }] })
+        .mockResolvedValueOnce({ rows: [mine] });
+      await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toMatchObject({ yourRole: 'enumerator',
+        mayAdd: 'clinicians' });
+    });
+
+    it('sees the same of its members where they are the campaign\'s own admin, and may still add anybody', async () => {
+      const mine = { membership_id: ids.membership, display_name: 'Ada Administrator', campaign_role: 'admin' };
+      const left = { membership_id: 'left', display_name: 'Chidi Left', campaign_role: 'enumerator' };
+      const desk = { membership_id: 'desk', display_name: 'Dayo Desk', campaign_role: null };
+      const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [mine, left, desk] })
+        .mockResolvedValueOnce({ rows: [{ there: true }] }).mockResolvedValueOnce({ rows: [{ may: true }] })
+        .mockResolvedValueOnce({ rows: [{ ...mine, sees_follow_ups: false }, { ...left, sees_follow_ups: false },
+          { membership_id: other, display_name: 'Bayo Nurse', campaign_role: null, sees_follow_ups: true }] });
+      await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: 'admin', mayAdd: 'staff', people: [
+        { membershipId: ids.membership, name: 'Ada Administrator', campaignRole: 'admin', seesFollowUps: false },
+        { membershipId: 'left', name: 'Chidi Left', campaignRole: 'enumerator', seesFollowUps: false },
+        { membershipId: 'desk', name: 'Dayo Desk', campaignRole: null }] });
+    });
   });
 
   it('adds only active staff at the facility, and not twice', async () => {
@@ -265,7 +366,7 @@ describe('OutreachService campaign admins', () => {
       .mockResolvedValueOnce({ rows: [] });
     await expect(service(query).addCampaignMember(ids.campaign, { membershipId: other, role: 'enumerator' }, context))
       .resolves.toMatchObject({ membershipId: other, role: 'enumerator' });
-    expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'outreach.campaign.member-added', ids.campaign);
+    expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context, 'outreach.campaign.member-added', ids.campaign, undefined, undefined]]);
   });
 
   it('answers the member policy\'s refusal as the same 403', async () => {
@@ -279,14 +380,18 @@ describe('OutreachService campaign admins', () => {
   it('lists a campaign\'s people by name with the caller\'s own role', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [
       { membership_id: ids.membership, display_name: 'Ada Admin', campaign_role: 'admin' },
-      { membership_id: other, display_name: 'Bayo Candidate', campaign_role: null }] });
-    await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: 'admin', people: [
+      { membership_id: other, display_name: 'Bayo Candidate', campaign_role: null }] }).mockResolvedValueOnce({ rows: [{ there: false }] });
+    await expect(service(query).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: 'admin', mayAdd: 'staff', people: [
       { membershipId: ids.membership, name: 'Ada Admin', campaignRole: 'admin' },
       { membershipId: other, name: 'Bayo Candidate', campaignRole: null }] });
     const missing = jest.fn().mockResolvedValueOnce({ rowCount: 0, rows: [] });
     await expect(service(missing).listCampaignStaff(ids.campaign, context)).rejects.toMatchObject({ status: 404 });
-    const outsider = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] });
-    await expect(service(outsider).listCampaignStaff(ids.campaign, context)).resolves.toEqual({ yourRole: null, people: [] });
+    for (const asked of [[{ there: false }], [{ there: true }, { may: false }]]) {
+      const outsider = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{}] }).mockResolvedValueOnce({ rows: [] });
+      for (const row of asked) outsider.mockResolvedValueOnce({ rows: [row] });
+      await expect(service(outsider).listCampaignStaff(ids.campaign, context)).resolves
+        .toEqual({ yourRole: null, mayAdd: null, people: [] });
+    }
   });
 
   it('refuses a campaign that ends before it starts, before the database', async () => {

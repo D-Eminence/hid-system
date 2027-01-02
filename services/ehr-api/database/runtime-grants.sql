@@ -2460,3 +2460,17 @@ revoke all on function identity.patient_record_ids(uuid),
   identity.undo_patient_merge(uuid, bigint, text, text, text),
   identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid) from public;
+
+-- Outreach "Recorded by" (0224), exactly as 0224 grants them: the Outreach
+-- runtime may ask who first recorded and last changed a registration's
+-- sensitive results, by name, which campaigns have nobody left who can see
+-- their unfinished follow-ups, and, for a hospital's own administrator, who is
+-- in a campaign and which clinician or nurse could be added, and add one. Each
+-- checks the caller itself, and no other runtime may call any of them.
+grant execute on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended(),
+  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid, uuid),
+  outreach.add_campaign_clinician(uuid, uuid, text)
+  to hid_outreach_runtime;
+revoke all on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended(),
+  outreach.session_is_hospital_admin(), outreach.campaign_clinicians(uuid, uuid),
+  outreach.add_campaign_clinician(uuid, uuid, text) from public;

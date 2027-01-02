@@ -90,7 +90,12 @@ export interface SensitiveTestEntry extends SensitiveTestFields {
   version: number;
   recordedAt: string;
   recordedByMembershipId: string;
+  /** Who first saved it, not who tested (testerName, counsellorName); null when the name is not found (0224). */
+  recordedByName: string | null;
   updatedAt: string;
+  updatedByMembershipId: string;
+  /** Who saved the last change; the same person while version is 1. */
+  updatedByName: string | null;
 }
 
 /** A registration's sensitive results: the set's version (the highest row's set_version) and one entry per test. */
@@ -121,6 +126,7 @@ export interface SensitiveTestRow {
   recorded_at: Date | string;
   recorded_by_membership_id: string;
   updated_at: Date | string;
+  updated_by_membership_id: string;
   idempotency_key: string;
   request_sha256: string;
 }
@@ -201,6 +207,7 @@ export function assertSensitiveTestComplete(entry: SensitiveTestFields): void {
   }
 }
 
+/** A stored row as the API answers it; its two names are read later (withRecordedByNames), null until then. */
 export function sensitiveTestEntry(row: SensitiveTestRow): SensitiveTestEntry {
   const missing = followUpMissing({ result: row.result, resultGivenInPerson: row.result_given_in_person,
     posttestCounselled: row.posttest_counselled, referredTo: row.referred_to });
@@ -224,7 +231,10 @@ export function sensitiveTestEntry(row: SensitiveTestRow): SensitiveTestEntry {
     version: Number(row.version),
     recordedAt: new Date(row.recorded_at).toISOString(),
     recordedByMembershipId: row.recorded_by_membership_id,
+    recordedByName: null,
     updatedAt: new Date(row.updated_at).toISOString(),
+    updatedByMembershipId: row.updated_by_membership_id,
+    updatedByName: null,
   };
 }
 

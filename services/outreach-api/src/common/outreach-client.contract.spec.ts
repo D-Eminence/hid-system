@@ -1,4 +1,7 @@
-import { OutreachApiClient, OutreachApiProblem } from '@hid/api-client';
+import { OutreachApiClient, OutreachApiProblem, type OutreachRegistrationSensitiveTests,
+  type OutreachSensitiveFollowUpList } from '@hid/api-client';
+import type { RegistrationSensitiveTests } from '../outreach/registration-sensitive-tests';
+import type { SensitiveFollowUpList } from '../outreach/sensitive-follow-ups.service';
 
 const context = { correlationId: 'client-contract-1234',
   facilityId: '123e4567-e89b-42d3-a456-426614174001', purposeOfUse: 'direct-care' as const,
@@ -123,6 +126,31 @@ describe('OutreachApiClient transport contract', () => {
     expect(second[1].headers).not.toHaveProperty('if-match');
     expect(read[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
     expect(read[1].method).toBe('GET');
+  });
+
+  it('takes what the API answers of who recorded a result and of the unattended campaigns (0224)', async () => {
+    const membership = '123e4567-e89b-42d3-a456-426614174003';
+    const saved: RegistrationSensitiveTests = { caseId: '123e4567-e89b-42d3-a456-426614174004', version: 1, tests: [{
+      test: 'genotype', result: 'AS', consented: false, consentMethod: null, guardianName: null, consentNoticeVersion: null,
+      hivPretestCounselled: null, repeatedAfterInvalid: false, resultGivenInPerson: null, posttestCounselled: null,
+      referredTo: null, testerName: null, counsellorName: null, testerTrained: false, followUpNeeded: false,
+      followUpMissing: [], version: 1, recordedAt: '2026-12-17T09:00:00.000Z', recordedByMembershipId: membership,
+      recordedByName: 'Ebun Former', updatedAt: '2026-12-17T09:00:00.000Z', updatedByMembershipId: membership,
+      updatedByName: null }] };
+    const list: SensitiveFollowUpList = { items: [], total: 0,
+      unattendedCampaigns: [{ campaignId: '123e4567-e89b-42d3-a456-426614174006', name: 'Fictional Market Day' }] };
+    // The API's own types must fit the client's (tsc), and its values arrive unchanged.
+    const results: OutreachRegistrationSensitiveTests = saved;
+    const answered: OutreachSensitiveFollowUpList = list;
+    global.fetch = jest.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/sensitive-follow-ups') ? answered : { sensitiveTests: results, offers: { sensitiveTests: [] } }),
+    { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    const { sensitiveTests } = await client.getRegistrationSensitiveTests(saved.caseId, context);
+    expect(sensitiveTests?.tests.map((entry) => [entry.recordedByName, entry.updatedByMembershipId, entry.updatedByName]))
+      .toEqual([['Ebun Former', membership, null]]);
+    expect((await client.listSensitiveFollowUps({}, context)).unattendedCampaigns?.map((campaign) => campaign.name))
+      .toEqual(['Fictional Market Day']);
   });
 
   it('reads the "Follow-up needed" list, with a campaign, a page size and a cursor when given', async () => {

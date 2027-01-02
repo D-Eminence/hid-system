@@ -9,6 +9,8 @@ import type { SaveRegistrationSensitiveTestsDto, SaveSensitiveTestDto } from './
 import { ENDED_CAMPAIGN_RULES, lockCampaignEnd, savedResultsKept, sensitiveTestAfterEnd,
   type EndedCampaignRules } from './ended-campaign';
 import { outreachRuleProblem } from './outreach-tenant';
+import { ReadTurns } from './read-turns';
+import { NAME_READS_AT_ONCE, withRecordedByNames } from './recorded-by';
 import { assertSensitiveTestComplete, normalizeSensitiveTests, pregnancyTestNotApplicable,
   registrationSensitiveTests, sameSensitiveTest, sensitiveTestOff, sensitiveTestsEnabled, sensitiveTestsRefusal,
   type RegistrationSensitiveTests, type SensitiveTestCode, type SensitiveTestFields,
@@ -40,6 +42,8 @@ function entryValues(entry: SensitiveTestFields): unknown[] {
  */
 @Injectable()
 export class SensitiveTestsService {
+  /** Shared by reads and saves, so slow names never hold the connections the next saves need. */
+  private readonly nameTurns = new ReadTurns(NAME_READS_AT_ONCE);
   /** What may still be saved after a campaign's end (ended-campaign.ts holds the two constants). */
   protected readonly endedCampaignRules: EndedCampaignRules = ENDED_CAMPAIGN_RULES;
 
@@ -48,10 +52,11 @@ export class SensitiveTestsService {
   /**
    * A registration's sensitive results, or null when none was recorded, and
    * the tests on at the session facility. 404 when the session cannot
-   * see the registration. One audit row (ids only).
+   * see the registration. One audit row (ids only). The names of who recorded
+   * them are read once that is committed.
    */
   async read(caseId: string, context: DataAccessContext): Promise<SensitiveTestsRead> {
-    return this.database.withTransaction(context, async (client) => {
+    const answer = await this.database.withTransaction(context, async (client): Promise<SensitiveTestsRead> => {
       await this.visibleCase(client, caseId);
       const rows = (await client.query<SensitiveTestRow>(
         'select * from outreach.registration_sensitive_tests where registration_case_id=$1', [caseId])).rows;
@@ -59,6 +64,9 @@ export class SensitiveTestsService {
       await this.audit.recordWithClient(client, context, 'outreach.registration-sensitive-tests.read', caseId);
       return { sensitiveTests: registrationSensitiveTests(caseId, rows), offers: { sensitiveTests: enabled } };
     });
+    if (!answer.sensitiveTests) return answer;
+    return { ...answer,
+      sensitiveTests: await withRecordedByNames(this.database, context, this.nameTurns, answer.sensitiveTests) };
   }
 
   /**
@@ -76,15 +84,18 @@ export class SensitiveTestsService {
    * checked before anything is written, except for a first save, which its end
    * does not decide: after its end a caller who may not correct keeps every
    * saved result (ended-campaign.ts), and one refused entry refuses the whole
-   * save.
+   * save. The names of who recorded the results are read once the save has
+   * committed, so nothing about them can undo it, and one at a time per task,
+   * so nothing about them can stop the next save.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {
     const entries = normalizeSensitiveTests(input.tests);
     entries.forEach(assertSensitiveTestComplete);
     const digest = requestDigest('registration_sensitive_tests_save', { caseId, tests: entries });
+    let saved: SensitiveTestsSaveResult;
     try {
-      return await this.database.withTransaction(context, async (client): Promise<SensitiveTestsSaveResult> => {
+      saved = await this.database.withTransaction(context, async (client): Promise<SensitiveTestsSaveResult> => {
         const { sex, campaignId } = await this.visibleCase(client, caseId);
         const rows = (await client.query<SensitiveTestRow>(`select * from outreach.registration_sensitive_tests
           where registration_case_id=$1 for update`, [caseId])).rows;
@@ -161,6 +172,8 @@ export class SensitiveTestsService {
       }
       throw sensitiveTestsRefusal(error) ?? outreachRuleProblem(error) ?? error;
     }
+    return { ...saved,
+      sensitiveTests: await withRecordedByNames(this.database, context, this.nameTurns, saved.sensitiveTests) };
   }
 
   /**

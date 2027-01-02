@@ -4,6 +4,8 @@ import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { decodeRegistrationCursor, encodeRegistrationCursor } from './outreach.service';
+import { ReadTurns } from './read-turns';
+import { unattendedCampaigns, type UnattendedCampaign } from './recorded-by';
 import { FOLLOW_UP_FIELDS, type FollowUpField } from './registration-sensitive-tests';
 
 /**
@@ -26,6 +28,11 @@ export interface SensitiveFollowUpList {
   /** Everyone waiting that the filter admits and the session can see, not only this page. */
   total: number;
   nextCursor?: string;
+  /**
+   * The facility's campaigns with someone waiting whom nobody still active in them can see, so who is not in `items`
+   * nor in `total`; whatever the filter and the page. Left out when it could not be checked: that is not "none".
+   */
+  unattendedCampaigns?: UnattendedCampaign[];
 }
 
 export interface SensitiveFollowUpOptions { readonly campaignId?: string; readonly limit?: number; readonly before?: string }
@@ -94,40 +101,14 @@ function sensitiveFollowUp(row: SensitiveFollowUpRow & { id: string }): Sensitiv
   };
 }
 
-/** The list's reads one task runs at once. Its pool has 5 connections (workloads.ts): the others stay free for saves. */
+/**
+ * The list's reads one task runs at once. Its pool has 5 connections (workloads.ts): the others stay free for saves and
+ * the one read of names beside them (NAME_READS_AT_ONCE). Each checks 0171's read policy on every unfinished result of
+ * the facility.
+ */
 export const FOLLOW_UP_READS_AT_ONCE = 2;
 /** How long another read waits for its turn: the website gives up on a request after 10 seconds. */
 export const FOLLOW_UP_TURN_WAIT_MS = 8_000;
-
-/**
- * The turns of one task's reads. Each checks 0171's read policy on every unfinished result of the facility, so many
- * at once would hold every connection of the pool and a save beside them would fail waiting for one. The rest wait
- * here, in order and without a connection; one that waits too long is answered 503 and never runs.
- */
-class ReadTurns {
-  private free = FOLLOW_UP_READS_AT_ONCE;
-  private readonly waiting: Array<() => void> = [];
-
-  async take(): Promise<void> {
-    if (this.free > 0) { this.free -= 1; return; }
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.waiting.splice(this.waiting.indexOf(turn), 1);
-        reject(new DomainProblem(503, 'OUTREACH_FOLLOW_UPS_BUSY',
-          'Many people are opening this list right now. Try again in a moment.', undefined, { exposeDetail: true }));
-      }, FOLLOW_UP_TURN_WAIT_MS);
-      const turn = () => { clearTimeout(timer); resolve(); };
-      this.waiting.push(turn);
-    });
-  }
-
-  /** A turn back: straight to the first read still waiting, else free. */
-  give(): void {
-    const next = this.waiting.shift();
-    if (next) next();
-    else this.free += 1;
-  }
-}
 
 /**
  * "Follow-up needed": the people whose reactive or positive result (0171) is saved with its follow-up unfinished.
@@ -137,20 +118,33 @@ class ReadTurns {
  */
 @Injectable()
 export class SensitiveFollowUpsService {
-  private readonly turns = new ReadTurns();
+  private readonly turns = new ReadTurns(FOLLOW_UP_READS_AT_ONCE);
 
   constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
 
   /**
    * The people the session may see, longest waiting first: a page of `limit` (default 50) after a cursor, optionally
    * one campaign's. A campaign the session cannot see lists nobody. One audit row: the campaign asked for, never what
-   * was answered. 503 OUTREACH_FOLLOW_UPS_BUSY when too many are reading it at once (ReadTurns).
+   * was answered. 503 OUTREACH_FOLLOW_UPS_BUSY when too many are reading it at once (ReadTurns). The unattended
+   * campaigns are read after the list, in the same turn, which is given back once that read has really ended.
    */
   async list(context: DataAccessContext, options: SensitiveFollowUpOptions = {}): Promise<SensitiveFollowUpList> {
     const limit = options.limit ?? 50;
     const campaignId = options.campaignId ?? null;
     const cursor = options.before === undefined ? null : decodeRegistrationCursor(options.before);
-    await this.turns.take();
+    if (!(await this.turns.take(FOLLOW_UP_TURN_WAIT_MS))) throw new DomainProblem(503, 'OUTREACH_FOLLOW_UPS_BUSY',
+      'Many people are opening this list right now. Try again in a moment.', undefined, { exposeDetail: true });
+    const list = await this.page(context, campaignId, cursor, limit).catch((error: unknown) => {
+      this.turns.give();
+      throw error;
+    });
+    const unattended = await unattendedCampaigns(this.database, context,
+      { take: async () => true, give: () => this.turns.give() });
+    return { ...list, ...(unattended ? { unattendedCampaigns: unattended } : {}) };
+  }
+
+  private page(context: DataAccessContext, campaignId: string | null, cursor: { micros: string; id: string } | null,
+    limit: number): Promise<SensitiveFollowUpList> {
     return this.database.withTransaction(context, async (client) => {
       const { rows } = await client.query<SensitiveFollowUpRow>(SENSITIVE_FOLLOW_UPS_SQL,
         [context.facilityId, campaignId, cursor?.micros ?? null, cursor?.id ?? null, limit + 1]);
@@ -160,6 +154,6 @@ export class SensitiveFollowUpsService {
       const last = page[page.length - 1];
       return { items: page.map(sensitiveFollowUp), total: Number(rows[0]?.total ?? 0),
         ...(listed.length > limit && last ? { nextCursor: encodeRegistrationCursor(last.cursor_micros, last.id) } : {}) };
-    }).finally(() => this.turns.give());
+    });
   }
 }

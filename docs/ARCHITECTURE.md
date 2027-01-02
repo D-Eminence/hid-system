@@ -549,6 +549,44 @@ the DPO's approval of recording sensitive results "under those safeguards"
   turn, 8 seconds at most (`OUTREACH_FOLLOW_UPS_BUSY`). Asking the permission
   once for each query instead needs a later, signed migration of the read
   policy.
+* **Recorded by, and campaigns nobody attends (0224).** "Tested and
+  counselled by" may be empty, so each entry names who first saved it and who
+  last changed it (`recordedByName`, `updatedByName`; INTERFACE_CONTRACT
+  §48.8.2), people who have since left included. The Outreach runtime still
+  reads no staff table: `outreach.sensitive_test_people(registration)`
+  (SECURITY DEFINER, as 0111's `outreach.campaign_staff`) answers membership
+  ids and names only to a caller who may read those results. And because a
+  campaign's registrations are visible to its members only, the list also
+  names the campaigns whose people nobody still active there can see
+  (`unattendedCampaigns`), so that someone is added to them:
+  `outreach.sensitive_follow_ups_unattended()` answers a campaign's id and
+  name to a caller who may read sensitive results at that facility, never how
+  many wait there, who, or for which test. The two policies that keep a
+  campaign to its members are restrictive and hold for the tables' owner too,
+  so that function reads, once, inside 0115's retention run, which both
+  already admit and which only the owner's functions can open; 0116's support
+  search does the same. So that a hospital can act on it when a campaign's own
+  admins are among those who left, its administrator (`admin` or `org_admin`
+  there, never at an outreach group) may add a clinician or nurse who works
+  there to any of its campaigns, but makes nobody its admin. Whoever is added
+  sees that campaign's results, as every clinician or nurse in it does: an
+  administrator who is one may add themself, one who isn't sees no result by it
+  (`outreach.session_is_hospital_admin()`, `outreach.campaign_clinicians()`,
+  `outreach.add_campaign_clinician()`; INTERFACE_CONTRACT §40). The policy that
+  keeps adding members to a campaign's admins (0111) stays as it is: the last
+  of the three asks everything first and then adds its one row inside 0115's
+  support run, which that policy already admits. 0224 adds no policy, table,
+  code or role. Neither read
+  can stop a save: outreach-api asks only after the save or the read has
+  committed, in a transaction of its own, for 2 seconds at most, and on any
+  failure (a database without 0224 included) answers without: a null name, or
+  no `unattendedCampaigns` at all, since "not checked" is not "none". Nor can
+  they stop the next save by holding the connections it needs: one task reads
+  the names of one answer at a time, and the unattended campaigns in the
+  list's own turn (above), and a turn ends when its query has ended, not when
+  the answer stops waiting. So even when every one of them hangs, two of the
+  task's five connections stay free. Only the kind of failure is logged. The
+  follow-up list's audit row still holds nothing that was answered.
 * **Age of consent.** 18, confirmed by the clinical lead: under 18 a parent or
   legal guardian gives permission (a caregiver who is not a legal guardian
   cannot), with no "mature minor" exception; an under-18 without a parent or

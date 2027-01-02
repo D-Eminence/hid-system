@@ -18,6 +18,7 @@ import { ListSensitiveFollowUpsQueryDto } from './dto/list-sensitive-follow-ups.
 import { decodeRegistrationCursor, encodeRegistrationCursor } from './outreach.service';
 import { FOLLOW_UP_FIELDS, FOLLOW_UP_RESULTS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS }
   from './registration-sensitive-tests';
+import { RECORDED_BY_READ_BUDGET_MS } from './recorded-by';
 import { SensitiveFollowUpsController } from './sensitive-follow-ups.controller';
 import { FOLLOW_UP_READS_AT_ONCE, FOLLOW_UP_TURN_WAIT_MS, SENSITIVE_FOLLOW_UPS_SQL, type SensitiveFollowUpOptions,
   SensitiveFollowUpsService } from './sensitive-follow-ups.service';
@@ -53,11 +54,19 @@ const nobody = (total: number) => Object.fromEntries(Object.keys(row(1)).map((ke
 const words = (text: string) => text.replace(/\s+/g, ' ').trim();
 const TEST_OR_RESULT = new RegExp(`\\b(${[...SENSITIVE_TESTS, ...SENSITIVE_TEST_RESULTS].join('|')})\\b`);
 
-/** The list's statement answers `rows`; the audit insert is kept. */
-function setUp(rows: unknown[]) {
+/**
+ * The list's statement answers `rows`; the audit insert is kept. The next transaction, after the list's has committed,
+ * answers the unattended campaigns (0224) from `after`.
+ */
+function setUp(rows: unknown[], after: jest.Mock = jest.fn(async () => ({ rows: [] }))) {
   const query = jest.fn(async (sql: string, _values: unknown[]) => ({ rows: sql === SENSITIVE_FOLLOW_UPS_SQL ? rows : [] }));
+  let committed = false;
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown,
-    _options?: unknown) => operation({ query })) };
+    _options?: unknown) => {
+    const answer = await operation({ query: committed ? after : query });
+    committed = true;
+    return answer;
+  }) };
   return { query, database, service: new SensitiveFollowUpsService(database as never, new AuditService()) };
 }
 
@@ -68,7 +77,7 @@ describe('The "Follow-up needed" list', () => {
       row(1, { test: 'hiv', result: 'reactive' }), row(2, { result_not_given: false, not_counselled: true, not_referred: false }),
       row(3, { age_years: null, phone: null, campaign_id: null, result_not_given: false, not_counselled: false })]);
     const answer = await service.list(context);
-    expect(answer).toEqual({ total: 3, items: [
+    expect(answer).toEqual({ total: 3, unattendedCampaigns: [], items: [
       { caseId: caseId(1), fullName: 'Fictional Person 1', ageYears: 31, phone: '+234800000001', campaignId: ids.campaign,
         waitingSince: '2026-12-17T09:00:00.000Z', missing: ['resultGivenInPerson', 'posttestCounselled', 'referredTo'] },
       { caseId: caseId(2), fullName: 'Fictional Person 2', ageYears: 32, phone: '+234800000002', campaignId: ids.campaign,
@@ -78,8 +87,8 @@ describe('The "Follow-up needed" list', () => {
     expect(answer).not.toHaveProperty('nextCursor');
     expect(JSON.stringify(answer)).not.toMatch(TEST_OR_RESULT);
     expect(query.mock.calls[0]).toEqual([SENSITIVE_FOLLOW_UPS_SQL, [ids.facility, null, null, null, 51]]);
-    // One transaction with its audit row, so not a read-only one.
-    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    // One transaction with its audit row, so not a read-only one; the other reads the unattended campaigns.
+    expect(database.withTransaction).toHaveBeenCalledTimes(2);
     expect(database.withTransaction.mock.calls[0]?.[0]).toBe(context);
     expect(database.withTransaction.mock.calls[0]?.[2]).toBeUndefined();
   });
@@ -99,9 +108,9 @@ describe('The "Follow-up needed" list', () => {
   });
 
   it('answers nobody, and the whole count past the last page', async () => {
-    await expect(setUp([nobody(0)]).service.list(context)).resolves.toEqual({ items: [], total: 0 });
+    await expect(setUp([nobody(0)]).service.list(context)).resolves.toEqual({ items: [], total: 0, unattendedCampaigns: [] });
     await expect(setUp([nobody(4)]).service.list(context, { before: encodeRegistrationCursor('1797498000000009', caseId(9)) }))
-      .resolves.toEqual({ items: [], total: 4 });
+      .resolves.toEqual({ items: [], total: 4, unattendedCampaigns: [] });
   });
 
   it('refuses a cursor it did not give (400) before the database', async () => {
@@ -150,6 +159,39 @@ describe('The "Follow-up needed" list', () => {
   });
 });
 
+describe('The campaigns nobody attends (0224)', () => {
+  const unattended = (...names: string[]) => jest.fn(async (sql: string, _values?: unknown[]) => ({
+    rows: sql.includes('sensitive_follow_ups_unattended')
+      ? names.map((campaign_name) => ({ campaign_id: ids.campaign, campaign_name })) : [] }));
+  let warned: jest.SpyInstance;
+  beforeEach(() => { warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined); });
+  afterEach(() => { warned.mockRestore(); });
+
+  it('are answered by id and name, whatever the filter, and are no part of the list, its total or its audit row', async () => {
+    const after = unattended('Fictional Market Day');
+    const { service, query, database } = setUp([nobody(0)], after);
+    await expect(service.list(context, { campaignId: ids.campaign, limit: 5 })).resolves.toEqual({ items: [], total: 0,
+      unattendedCampaigns: [{ campaignId: ids.campaign, name: 'Fictional Market Day' }] });
+    // Read once the list has committed, in the caller's context and bounded; the function takes nothing from the request.
+    expect(database.withTransaction.mock.calls.map((call) => call[0])).toEqual([context, context]);
+    expect(after.mock.calls).toEqual([[`set local statement_timeout=${RECORDED_BY_READ_BUDGET_MS}`],
+      ['select campaign_id,campaign_name from outreach.sensitive_follow_ups_unattended()', []]]);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(query.mock.calls)).not.toContain('Market Day');
+  });
+
+  it('are left out when they cannot be read, which is not the same as none; the list is still answered', async () => {
+    // 42883 is a database without 0224, after a rollback.
+    const failure = jest.fn().mockResolvedValueOnce({ rows: [] }).mockRejectedValueOnce(Object.assign(
+      new Error('function does not exist (Fictional Market Day)'), { code: '42883' }));
+    const answer = await setUp([row(1, { total: 1 })], failure).service.list(context);
+    expect(answer).toMatchObject({ total: 1, items: [{ caseId: caseId(1) }] });
+    expect(answer).not.toHaveProperty('unattendedCampaigns');
+    expect(warned.mock.calls).toEqual([[{ event: 'outreach.recorded-by.unattended-campaigns.unavailable',
+      correlationId: context.correlationId, code: '42883', exceptionType: 'Error' }]]);
+  });
+});
+
 describe('Many people opening the list at once', () => {
   /** One task as in production: pg's own pool of 5, over stand-in connections whose reads of the list last until let go. */
   function oneTask() {
@@ -185,7 +227,8 @@ describe('Many people opening the list at once', () => {
       reading.shift()?.();
       await settled();
     }
-    expect(await lists).toEqual(Array(25).fill({ status: 'fulfilled', value: { items: [], total: 0 } }));
+    expect(await lists).toEqual(Array(25).fill({ status: 'fulfilled',
+      value: { items: [], total: 0, unattendedCampaigns: [] } }));
   });
 
   it('answers 503 to one that waits too long for its turn, never runs it, and serves the next', async () => {
@@ -215,7 +258,7 @@ describe('Many people opening the list at once', () => {
       database.withTransaction.mockRejectedValueOnce(new Error('read failed'));
       await expect(service.list(context)).rejects.toThrow('read failed');
     }
-    await expect(service.list(context)).resolves.toEqual({ items: [], total: 0 });
+    await expect(service.list(context)).resolves.toEqual({ items: [], total: 0, unattendedCampaigns: [] });
   });
 });
 
@@ -303,7 +346,7 @@ describe('GET /outreach/sensitive-follow-ups', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ items: [expect.objectContaining({ caseId: caseId(1) })], total: 3,
-      nextCursor: encodeRegistrationCursor('1797498000000001', caseId(1)) });
+      nextCursor: encodeRegistrationCursor('1797498000000001', caseId(1)), unattendedCampaigns: [] });
     expect(withTransaction.mock.calls[0]?.[0]).toMatchObject({ facilityId: ids.facility, membershipId: ids.membership,
       purposeOfUse: 'direct-care' });
   });
