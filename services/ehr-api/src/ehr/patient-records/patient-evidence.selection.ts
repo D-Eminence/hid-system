@@ -11,7 +11,11 @@ const generic=new Set('diagnosis diagnoses diagnosed diagnose conditions illness
 /** A record that states a diagnosis or condition: a recorded diagnosis, or an imported record about one. */
 const conditionRecord=(r:Evidence)=>r.kind==='diagnosis'
   ||((r.kind==='import'||r.kind==='import_version'||r.kind==='health_profile')&&/diagnos|condition|problem|illness|disease/.test(JSON.stringify(r.fields).toLowerCase()));
-export function selectEvidence(records:readonly Evidence[],intent:RecordIntent,query:string):{sources:Evidence[];partial:boolean} {
+const MAX_SOURCES=60,MAX_CHARS=90_000;
+/** How much one answer may still read: all of it, or what the sources that always go first leave. */
+export interface Room {sources:number;chars:number}
+export const roomBeside=(first:readonly Evidence[]):Room=>({sources:MAX_SOURCES-first.length,chars:MAX_CHARS-first.reduce((sum,r)=>sum+r.content.length,0)});
+export function selectEvidence(records:readonly Evidence[],intent:RecordIntent,query:string,room:Room=roomBeside([])):{sources:Evidence[];partial:boolean} {
   let candidates=[...records];
   if(intent==='medications')candidates=candidates.filter(medication);
   if(intent==='labs')candidates=candidates.filter(labs);
@@ -30,7 +34,7 @@ export function selectEvidence(records:readonly Evidence[],intent:RecordIntent,q
   }
   const recorded=(r:Evidence)=>Date.parse(r.recordedAt??'')||0;
   candidates.sort((a,b)=>intent==='condition'?recorded(a)-recorded(b):intent==='medications'?recorded(b)-recorded(a):time(b)-time(a));
-  return boundEvidence(candidates);
+  return boundEvidence(candidates,room.sources,room.chars);
 }
 export type TemporalOrder='earliest'|'latest'|'timeline';
 /** Words for something in a health record: an order word ("first", "latest") counts only next to one of these. */
@@ -65,7 +69,6 @@ function temporalKinds(question:string):((r:Evidence)=>boolean)|null {
 }
 /** How many records from each end of the dated list, and how much text they may take: the normal selection always comes first. */
 const TEMPORAL_EACH=6,TEMPORAL_CHARS=25_000;
-const MAX_SOURCES=60,MAX_CHARS=90_000;
 /**
  * For a dated question ("what was the first diagnosis", "latest prescription", "history of visits"): the
  * normal selection, plus the earliest and latest records of the kind asked about, chosen only from
@@ -74,7 +77,7 @@ const MAX_SOURCES=60,MAX_CHARS=90_000;
  * out the records that answer the question. A history question adds nothing. Everything is then sent
  * strictly in date order: earliest first, or newest first for "latest"; records without a date go last.
  */
-export function withTemporalEvidence(records:readonly Evidence[],selected:readonly Evidence[],question:string,partial:boolean,searchQuestion=''):{sources:Evidence[];partial:boolean;order:TemporalOrder|null} {
+export function withTemporalEvidence(records:readonly Evidence[],selected:readonly Evidence[],question:string,partial:boolean,searchQuestion='',room:Room=roomBeside([])):{sources:Evidence[];partial:boolean;order:TemporalOrder|null} {
   // The reader's own words decide the order; the planner's standalone question is read only when they say nothing about it.
   const order=temporalOrder(question)??temporalOrder(searchQuestion);
   if(!order)return {sources:[...selected],partial,order};
@@ -88,7 +91,7 @@ export function withTemporalEvidence(records:readonly Evidence[],selected:readon
     const picks:Evidence[]=[];
     for(const r of order==='latest'?[...latest,...earliest]:[...earliest,...latest]){if(seen.has(key(r)))continue;seen.add(key(r));picks.push(r);}
     const used=selected.reduce((sum,r)=>sum+r.content.length,0);
-    const bounded=boundEvidence(picks,Math.max(0,MAX_SOURCES-selected.length),Math.min(TEMPORAL_CHARS,Math.max(0,MAX_CHARS-used)));
+    const bounded=boundEvidence(picks,Math.max(0,room.sources-selected.length),Math.min(TEMPORAL_CHARS,Math.max(0,room.chars-used)));
     // Incomplete only when a record from the end asked about could not be read in full.
     const asked=new Set((order==='latest'?latest:earliest).map(key));
     extraPartial=picks.some(r=>asked.has(key(r))&&!bounded.sources.some(s=>key(s)===key(r)&&s.content===r.content));

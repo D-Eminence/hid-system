@@ -8,8 +8,7 @@ import { AuditService } from '../../audit/audit.service';
 import type { ChatReply, ContextBinding } from './patient-chat-history.service';
 import { binding, evidenceKey, isLabUnavailable, type Evidence, type EvidenceBinding } from './patient-evidence.types';
 import { removeDashesWithin } from './chat-format';
-import { withPatientLines } from './patient-chat-safety';
-import { staffLines } from './staff-chat-allergies';
+import { beforeTheLine, savedBefore, withLine } from './staff-chat-allergies';
 import type { StaffChatScope } from './staff-chat-scope.service';
 import { StaffEvidenceService } from './staff-evidence.service';
 
@@ -28,7 +27,7 @@ export class StaffChatHistoryService {
           const exchanges = (await this.readCurrent(client, scope.patientId, records)).filter(e => e.reply.status === 'ready').slice(-4);
           const bindings = new Map<string, EvidenceBinding>();
           for (const exchange of exchanges) for (const b of exchange.sourceBindings) bindings.set(evidenceKey(b), b);
-          return { exchanges: exchanges.map(e => ({ question: e.question, answer: e.reply.answer })), bindings: [...bindings.values()] };
+          return { exchanges: exchanges.map(e => ({ question: e.question, answer: beforeTheLine(e.reply.answer) })), bindings: [...bindings.values()] };
         });
       },
       save: async (request: HidRequest, generation: string, question: string, reply: ChatReply, inherited: readonly ContextBinding[] = [], signal?: AbortSignal) => {
@@ -111,16 +110,19 @@ export class StaffChatHistoryService {
     const map = new Map(records.map(r => [evidenceKey(r), r]));
     return rows.filter(row => Array.isArray(row.sourceBindings) && row.sourceBindings.every(b => {
       const r = map.get(evidenceKey(b)); return r && r.version === b.version && r.hash === b.hash;
-    })).map(row => ({ ...row, reply: { ...row.reply, answer: this.withLine(row.question, row.reply) } })).reverse();
+    })).map(row => ({ ...row, reply: { ...row.reply, answer: this.asRead(row) } })).reverse();
   }
   /**
-   * An answer saved before answers carried the line on allergies gets it as it is read, for the page and for the model.
-   * Only an answer from the record has coverage. The page reads 4000 characters: one that leaves no room stays as it is.
+   * An answer that read the chart's allergies is bound to them and carries its line. One saved before says, as it is
+   * read, that it was given without them. Only an answer from the record has coverage.
+   * The page reads 4000 characters: one that leaves no room stays as it is.
    */
-  private withLine(question: string, reply: ChatReply): string {
-    const answer = removeDashesWithin(reply.answer, 4000);
-    const lined = withPatientLines(answer, staffLines(question, answer, Boolean(reply.coverage)));
-    return lined.length <= 4000 ? lined : answer;
+  private asRead({ question, reply, sourceBindings }: SavedExchange): string {
+    const saved = removeDashesWithin(reply.answer, 4000);
+    if (sourceBindings.some(b => b.kind === 'allergy')) return saved;
+    const { answer, lines } = savedBefore(question, saved, Boolean(reply.coverage));
+    const lined = withLine(answer, lines);
+    return lined.length <= 4000 ? lined : saved;
   }
   private async run<T>(scope: StaffChatScope, request: HidRequest, action: string, work: (client: PoolClient) => Promise<T>) {
     const auth = await scope.authorize(request);

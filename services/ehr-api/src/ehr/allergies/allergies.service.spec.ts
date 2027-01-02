@@ -6,7 +6,7 @@ import { OrderStatus } from '../shared/clinical.dto';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { AllergiesService } from './allergies.service';
 import { matchAllergies } from './allergy-match';
-import { emergencyAllergies, patientReportedAllergies, PATIENT_OWN_ALLERGIES_SQL, warningToken } from './allergy-reader';
+import { emergencyAllergies, patientReportedAllergies, CHAT_ALLERGIES_SQL, PATIENT_OWN_ALLERGIES_SQL, warningToken } from './allergy-reader';
 import { requireAllergyReadAccess } from './prescription-allergy-gate';
 
 const patientId = '123e4567-e89b-42d3-a456-426614174001';
@@ -791,6 +791,9 @@ describe('the patient\'s own allergies until their first save: what their old He
     const suite = readFileSync(join(__dirname, '../../../test/database/recorded-allergies.integration.sql'), 'utf8');
     const suiteRead = /create function pg_temp\.patient_own_allergies\(uuid\)[\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1];
     expect(words(suiteRead ?? 'pg_temp.patient_own_allergies is missing')).toBe(words(PATIENT_OWN_ALLERGIES_SQL));
+    // The staff record chat's read of the allergies saved in the chart (Q360), in the same suite.
+    const chatRead = /create function pg_temp\.chat_allergies\(uuid\)[\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1];
+    expect(words(chatRead ?? 'pg_temp.chat_allergies is missing')).toBe(words(CHAT_ALLERGIES_SQL));
   });
 });
 

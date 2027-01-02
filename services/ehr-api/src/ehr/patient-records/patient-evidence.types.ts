@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-export const SOURCE_KINDS = ['note','encounter','diagnosis','prescription','investigation','vital','import','import_version','health_profile','lab_result','attachment','document','profile'] as const;
+export const SOURCE_KINDS = ['note','encounter','diagnosis','prescription','investigation','vital','import','import_version','health_profile','lab_result','attachment','document','profile','allergy'] as const;
 export type SourceKind = typeof SOURCE_KINDS[number];
 export type RecordIntent = 'summary' | 'medications' | 'condition' | 'labs' | 'search';
 
@@ -45,6 +45,8 @@ export function evidenceOrigin(kind: SourceKind, hint?: OriginHint): EvidenceOri
     case 'health_profile': return 'patient';
     case 'attachment': case 'document': return 'scanned_paper';
     case 'profile': return 'health_id_profile';
+    // The chart's allergies (staff chat only): what health workers recorded, or the patient's own words.
+    case 'allergy': return hint === 'patient' ? 'patient' : 'health_worker';
     default: { const unknown: never = kind; throw new Error(`Unknown evidence kind ${String(unknown)}`); }
   }
 }

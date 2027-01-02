@@ -2098,8 +2098,8 @@ The server sets them from the record itself, never the model:
 
 | `origin` | Source kinds | `originLabel` (patient / staff) |
 |---|---|---|
-| `patient` | imported history recorded as patient provided, imported health profile | "You added this" / "Added by the patient" |
-| `health_worker` | notes, encounters, diagnoses, prescriptions, investigations, vitals, released lab results, imported history recorded as provider authored | "Recorded by a health worker" |
+| `patient` | imported history recorded as patient provided, imported health profile, the patient's own words on allergies (`allergy`, staff chat only) | "You added this" / "Added by the patient" |
+| `health_worker` | notes, encounters, diagnoses, prescriptions, investigations, vitals, released lab results, imported history recorded as provider authored, the allergies recorded in the chart (`allergy`, staff chat only) | "Recorded by a health worker" |
 | `scanned_paper` | readable documents and imported files, and a clinical note imported from a scanned record | "From a scanned paper record" |
 | `health_id_profile` | the Health ID profile | "Your Health ID profile" / "The patient's Health ID profile" |
 
@@ -2108,22 +2108,69 @@ fields are optional to clients: answers saved before this change have neither.
 The origin is outside each source's content and hash, so saved conversations
 and stored vectors stay current.
 
-### Staff record chat: the chart's allergies are not read
+### Staff record chat: the allergies saved in the chart
 
-The staff chat reads the allergies of an old Health ID's profile (imported
-health profile), not those saved in the chart since, by a health worker or by
-the patient. So the server adds one line of its own to an answer, as its last
-paragraph: "Record chat does not read the allergies saved in the chart. Check
-them in the chart." It stands on every answer from the record, whatever was
-asked, also when nothing was found, and in a conversation (an answer without
-`coverage`) where the question or the reply comes near allergies or medicines.
-The model is told to answer a question whether a medicine, vaccine or treatment
-can be given from the record, never in a conversation; never to say that the
-patient has no allergies or that a medicine is safe; and to give a "no known
-allergies" it reads in a note as what that note said on its date. The line is part of `answer`, is saved with it, and needs
-nothing from the website. An answer saved before this, up to 30 days ago, gets
-the line as it is read (`GET .../chat/history`), unless it would then pass the
-4000 characters the page reads. The patient's own chat is as it was.
+The staff chat reads the allergies saved in the chart for every answer from the
+record, whatever was asked, with the permission the chart's own list asks for
+(`ehr.note.read`). They are its first sources, of kind `allergy`:
+
+| Source | `id` | `title` | `origin` | `fields` (source read) |
+|---|---|---|---|---|
+| The list health workers recorded; always there, also when it is empty | the patient's id | "Allergies recorded in the chart", or "Allergy list in the chart (empty)" | `health_worker` | `allergies` (`substance`, `reaction`, `severity`, `recordedOn`, `recordedAt`: "this facility" or "another facility", `mergedRecord` for one of a record merged into this one), `total`, `leftOut` |
+| The patient's own words, only when there are any; an old Health ID's "none" is not one | an id derived from the patient's | "Allergies in the patient's own words" or "Allergies from the patient's old Health ID" | `patient` | `text`, `cut` when it is longer than what was read |
+
+- The most serious come first, then the newest. At most 200 are read, and about
+  15,000 characters of them; of the patient's words 4,000. `leftOut` and `cut`
+  say when that was not all, and `coverage.complete` is then `false`.
+- An allergy entered in error is never among them.
+- Both sources go to the model. Where they contradict each other ("no
+  allergies" beside a recorded penicillin allergy) it gives both and never says
+  which is right.
+- If the allergies can't be read, there is no answer: never one without them.
+- `GET …/chat/sources/allergy/:sourceId` answers for both ids, with the chat's
+  own check.
+- A saved answer is bound to the allergies it was given with, also when it
+  lists none of them: once one is added, changed or entered in error, or the
+  patient writes, changes or removes their own words, the exchange is no longer
+  in the history, as with any other source that changed (of a list of more than
+  200, a change among those after the 200th only when it changes their number).
+  Another field saved in the patient's health profile changes nothing, except
+  that its first save turns an old Health ID's words into the patient's own. The
+  patient's own words have no `recordedAt`, as the profile keeps one day for all
+  its fields; an old Health ID's have one.
+- They are never stored in the search index, and the audit row of the read counts
+  them apart (`recordedAllergyCount`, `patientReportedAllergies`; `recordCount`
+  is the other records).
+
+Under every answer from the record the server writes them itself, as the last
+paragraph of `answer`, whatever was asked and whatever the answer says: the
+model can leave an allergy out or deny one. The line decides nothing; an entry
+and words of the patient that contradict it stand side by side.
+
+| When | Line |
+|---|---|
+| The list has entries | "Allergies in the chart: Penicillin (severe), Dust (mild)." The most serious first. Those that find no room in about 600 characters, or weren't read, are counted: ", and 4 more: see the whole list there." |
+| The patient wrote something | After it: "The patient wrote: "No known allergies". Ask the patient." or "The patient's old Health ID says: "..."." (200 characters of it; where there is no room, or no letter or figure in it, "The patient wrote about allergies as well: see the chart.") |
+| The list is empty | "The allergy list in the chart is empty. Ask the patient: there may still be one.", or with the patient's words as above; where these find no room, "The allergy list in the chart is empty. The patient wrote something: see the chart." |
+| The list has entries and the answer is so long that not one fits | "The chart holds allergies that do not fit under this reply. See them in the chart." |
+| A conversation (an answer without `coverage`, which reads nothing) that comes near allergies or medicines, or whose question speaks of the patient; found by words, so not every one | "This reply did not look at the allergies in the chart. Check them there." |
+| An answer from the record saved before the chat read them, as it is read (`GET .../chat/history`); one that leaves no room in 4,000 characters comes as it was saved | "This reply was given before record chat read the allergies in the chart. Check them there." |
+
+Names and words stand in the line as they are saved, but for signs that would
+make something else of them there: a line break is " / ", a dash "-", square
+brackets are round, double quotation marks single, and stars, backticks and
+hidden signs are left out. A name with a stop, comma, colon or bracket of its own
+stands in quotation marks. A row in which the model itself writes the line, or
+another of these sentences, is taken out of its answer, and the model gets the
+earlier answers of the conversation without them.
+
+The line is part of `answer`, is saved with it (but for the last one) and needs
+nothing from the website. A website must know the kind `allergy` before this
+server runs: one that doesn't refuses the whole answer, and then the whole saved
+conversation. So the website doesn't go back behind that kind while this server
+runs, and a page opened before the website's release has to be loaded again. The
+ehr-api before this one shows no exchange that is bound to an allergy. The
+patient's own chat doesn't read them and is as it was.
 
 A staff answer is given once it is saved. The sign-in is asked right before it
 is saved and the access as it is saved, and neither again after it: a sign-in
@@ -2156,7 +2203,7 @@ a patient's, so the two have their own limits:
 | Whole turn | 60 s | 48 s |
 | Gateway read timeout | 45 s | 50 s |
 | Gateway rate limit (per address) | `hid_chat`, 6 a minute, burst 2 | `hid_staff_chat`, 20 a minute, burst 5 |
-| Answer length | 3800 characters, then the server's lines | 3914 characters, then the server's line; the model is asked for under 3000 |
+| Answer length | 3800 characters, then the server's lines | 3915 characters, then the server's line; the model is asked for under 3000 |
 
 The model's raw text may be up to 8000 characters when it answers in JSON
 blocks (field names and quotes add length) and 4000 otherwise; the answer
@@ -17211,6 +17258,8 @@ These reads follow the link too:
     link;
   - a source from a linked record carries `fromMergedRecord: true`. Like
     `origin`, it is outside the source's content and hash;
+  - the recorded allergies of both are one list: a linked record's entry says
+    `mergedRecord`, and the list itself carries no flag;
   - a linked record's imported health profile, read through the link like
     the rest of its imported history, is a second "Imported health profile"
     source whose source id is that record's patient id (the chart patient's
