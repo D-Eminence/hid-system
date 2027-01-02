@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req }
   from '@nestjs/common';
+import { isCalendarDay } from '../common/broken-requests';
 import { FacilityOptional, NoAudit, Public } from '../common/decorators';
 import { requestDigest, requireIdempotencyKey } from '../common/idempotency';
 import { requireRequestContext, type DataAccessContext, type HidRequest } from '../common/request-context';
@@ -7,7 +8,7 @@ import { billingProblem, searchTextRefused } from './commercial-errors';
 import { CommercialService, type BillingCall } from './commercial.service';
 import { OnlinePaymentService } from './online-payment.service';
 
-type Body = Record<string, unknown>;
+type BodyValues = Record<string, unknown>;
 type QueryValues = Record<string, unknown>;
 
 /**
@@ -15,20 +16,20 @@ type QueryValues = Record<string, unknown>;
  * or `purpose` (body) healthcare-operations. Other billing routes run under
  * healthcare-operations whatever the client sends.
  */
-function billingContext(request: HidRequest, patientData: boolean, body?: Body): DataAccessContext {
+function billingContext(request: HidRequest, patientData: boolean, body?: BodyValues): DataAccessContext {
   const supplied = request.header('x-purpose-of-use') ?? (typeof body?.purpose === 'string' ? body.purpose : undefined);
   if (patientData && supplied !== 'healthcare-operations') throw billingProblem('PURPOSE_OF_USE_REQUIRED');
   return requireRequestContext(request, 'healthcare-operations');
 }
 
 /** The body as the database function takes it: without expectedVersion and purpose. */
-function command(body: Body | undefined): Body {
+function command(body: BodyValues | undefined): BodyValues {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw billingProblem('VALIDATION_FAILED');
   const { expectedVersion: _version, purpose: _purpose, ...rest } = body;
   return rest;
 }
 
-function expectedVersion(body: Body | undefined, required = false): number | null {
+function expectedVersion(body: BodyValues | undefined, required = false): number | null {
   const value = body?.expectedVersion;
   if (value === undefined || value === null) {
     if (required) throw billingProblem('VALIDATION_FAILED', { field: 'expectedVersion' });
@@ -40,7 +41,7 @@ function expectedVersion(body: Body | undefined, required = false): number | nul
   return value;
 }
 
-function text(body: Body | undefined, field: string, optional = false): string | null {
+function text(body: BodyValues | undefined, field: string, optional = false): string | null {
   const value = body?.[field];
   if ((value === undefined || value === null) && optional) return null;
   if (typeof value !== 'string') throw billingProblem('VALIDATION_FAILED', { field });
@@ -63,7 +64,7 @@ function whole(query: QueryValues, field: string, min: number, max: number): num
 function day(query: QueryValues, field = 'date'): string | null {
   const value = query[field];
   if (value === undefined || value === '') return null;
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw billingProblem('VALIDATION_FAILED', { field });
+  if (!isCalendarDay(value)) throw billingProblem('VALIDATION_FAILED', { field });
   return value;
 }
 
@@ -111,7 +112,7 @@ export class CommercialController {
   // 1. Payment settings.
   @Get('payment-settings')
   async settings(@Req() request: HidRequest) {
-    const answer = await this.call<Body>(billingContext(request, false), { action: 'commercial.settings.read',
+    const answer = await this.call<BodyValues>(billingContext(request, false), { action: 'commercial.settings.read',
       code: 'billing.bill.read', resourceType: 'payment-settings', sql: 'select commercial.settings_get() as answer',
       values: [] });
     return { ...answer, payBeforeAvailable: this.billing.switches.payBeforeAvailable,
@@ -119,10 +120,10 @@ export class CommercialController {
   }
 
   @Put('payment-settings')
-  async putSettings(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+  async putSettings(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     const input = command(body);
     const { version: _v, payBeforeAvailable: _p, onlinePaymentAvailable: _o, ...settings } = input;
-    const answer = await this.call<Body>(billingContext(request, false), { action: 'commercial.settings.update',
+    const answer = await this.call<BodyValues>(billingContext(request, false), { action: 'commercial.settings.update',
       code: 'billing.settings.manage', resourceType: 'payment-settings',
       sql: 'select commercial.settings_put($1, $2, $3, $4, $5, $6) as answer',
       values: [settings, expectedVersion(body, true), this.billing.switches.payBeforeAvailable,
@@ -153,7 +154,7 @@ export class CommercialController {
 
   @Post('catalogue-items')
   @HttpCode(201)
-  createItem(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+  createItem(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, false), { action: 'commercial.catalogue-item.create',
       code: 'billing.catalogue.manage', resourceType: 'catalogue-item',
       sql: 'select commercial.catalogue_create($1, $2, $3) as answer',
@@ -161,7 +162,7 @@ export class CommercialController {
   }
 
   @Patch('catalogue-items/:itemId')
-  updateItem(@Req() request: HidRequest, @Param('itemId', uuidPipe()) itemId: string, @Body() body: Body,
+  updateItem(@Req() request: HidRequest, @Param('itemId', uuidPipe()) itemId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, false), { action: 'commercial.catalogue-item.update',
       code: 'billing.catalogue.manage', resourceType: 'catalogue-item', resourceId: itemId,
@@ -186,8 +187,8 @@ export class CommercialController {
   }
 
   @Post('bills')
-  async createBill(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
-    const answer = await this.call<{ bill: Body; merged: boolean; replayed?: boolean }>(
+  async createBill(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
+    const answer = await this.call<{ bill: BodyValues; merged: boolean; replayed?: boolean }>(
       billingContext(request, true, body), { action: 'commercial.bill.create', code: 'billing.bill.create',
         resourceType: 'bill', sql: 'select commercial.bill_create($1, $2, $3) as answer',
         values: [command(body), requireIdempotencyKey(key), requestDigest('commercial.bill.create', body)] });
@@ -202,7 +203,7 @@ export class CommercialController {
 
   @Post('bills/:billId/lines')
   @HttpCode(200)
-  addLine(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  addLine(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.bill.line-add',
       code: 'billing.bill.create', resourceType: 'bill', resourceId: billId,
@@ -214,7 +215,7 @@ export class CommercialController {
   @Post('bills/:billId/lines/:lineId/cancel')
   @HttpCode(200)
   cancelLine(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string,
-    @Param('lineId', uuidPipe()) lineId: string, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+    @Param('lineId', uuidPipe()) lineId: string, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.bill.line-cancel',
       code: 'billing.bill.adjust', resourceType: 'bill', resourceId: billId,
       sql: 'select commercial.bill_line_cancel($1, $2, $3, $4, $5, $6) as answer',
@@ -224,7 +225,7 @@ export class CommercialController {
 
   @Post('bills/:billId/payments')
   @HttpCode(200)
-  pay(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  pay(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.payment.record',
       code: 'billing.payment.record', resourceType: 'bill', resourceId: billId,
@@ -236,7 +237,7 @@ export class CommercialController {
   @Post('bills/:billId/payments/:paymentId/confirm')
   @HttpCode(200)
   confirm(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string,
-    @Param('paymentId', uuidPipe()) paymentId: string, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+    @Param('paymentId', uuidPipe()) paymentId: string, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.payment.confirm',
       code: 'billing.payment.confirm', resourceType: 'payment', resourceId: paymentId,
       sql: 'select commercial.payment_confirm($1, $2, $3, $4, $5) as answer',
@@ -247,7 +248,7 @@ export class CommercialController {
   @Post('bills/:billId/payments/:paymentId/void')
   @HttpCode(200)
   voidPayment(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string,
-    @Param('paymentId', uuidPipe()) paymentId: string, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+    @Param('paymentId', uuidPipe()) paymentId: string, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.payment.void',
       code: 'billing.payment.void', resourceType: 'payment', resourceId: paymentId,
       sql: 'select commercial.payment_void($1, $2, $3, $4, $5, $6, $7) as answer',
@@ -258,7 +259,7 @@ export class CommercialController {
   @Post('bills/:billId/hmo-covers/:coverId/cancel')
   @HttpCode(200)
   cancelCover(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string,
-    @Param('coverId', uuidPipe()) coverId: string, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+    @Param('coverId', uuidPipe()) coverId: string, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.hmo-cover.cancel',
       code: 'billing.payment.void', resourceType: 'hmo-cover', resourceId: coverId,
       sql: 'select commercial.hmo_cover_cancel($1, $2, $3, $4, $5, $6) as answer',
@@ -268,7 +269,7 @@ export class CommercialController {
 
   @Post('bills/:billId/defer')
   @HttpCode(200)
-  defer(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  defer(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.bill.defer',
       code: 'billing.bill.defer', resourceType: 'bill', resourceId: billId,
@@ -279,7 +280,7 @@ export class CommercialController {
 
   @Post('bills/:billId/patient')
   @HttpCode(200)
-  attach(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  attach(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     // Owner, 26 November 2026 (Rahman's item 7): only the pharmacy's walk-in or the front desk puts a sale on a
     // Health ID; a cashier never looks a patient up.
@@ -293,7 +294,7 @@ export class CommercialController {
 
   @Post('bills/:billId/void')
   @HttpCode(200)
-  voidBill(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  voidBill(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     return this.call(billingContext(request, true, body), { action: 'commercial.bill.void',
       code: 'billing.bill.adjust', resourceType: 'bill', resourceId: billId,
@@ -312,7 +313,7 @@ export class CommercialController {
   // 4. Online payment (BILL-14): built, switched off.
   @Post('bills/:billId/online-payment-links')
   @HttpCode(201)
-  onlineLink(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  onlineLink(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     if (!this.billing.switches.onlineAvailable) throw billingProblem('ONLINE_PAYMENT_NOT_AVAILABLE');
     requireIdempotencyKey(key);
@@ -324,7 +325,7 @@ export class CommercialController {
   @Public()
   @FacilityOptional()
   @NoAudit()
-  webhook(@Body() body: Body, @Headers('x-paystack-signature') signature?: string) {
+  webhook(@Body() body: BodyValues, @Headers('x-paystack-signature') signature?: string) {
     if (!this.billing.switches.onlineAvailable) throw billingProblem('ONLINE_PAYMENT_NOT_AVAILABLE');
     return this.online.webhook(body, signature);
   }
@@ -361,7 +362,7 @@ export class CommercialController {
 
   @Post('shifts')
   @HttpCode(201)
-  openDay(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+  openDay(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     const opening = body?.openingCashKobo;
     if (typeof opening !== 'number' || !Number.isInteger(opening)) {
       throw billingProblem('VALIDATION_FAILED', { field: 'openingCashKobo' });
@@ -374,7 +375,7 @@ export class CommercialController {
 
   @Post('shifts/:shiftId/close')
   @HttpCode(200)
-  closeDay(@Req() request: HidRequest, @Param('shiftId', uuidPipe()) shiftId: string, @Body() body: Body,
+  closeDay(@Req() request: HidRequest, @Param('shiftId', uuidPipe()) shiftId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     const counted = body?.countedCashKobo;
     if (typeof counted !== 'number' || !Number.isInteger(counted)) {

@@ -67,6 +67,11 @@ export interface ShareCreated {
   facilityName: string;
   replacedConsentGrantId: string | null;
   replayed: boolean;
+  /**
+   * Whether this answer's share is emailed to the clinician: false when their account has no verified email. Null on a
+   * repeat: it sends nothing, and the first answer said it. True is that the email is sent, not that it arrived.
+   */
+  emailsClinician: boolean | null;
 }
 
 /** A clinician's name as the patient and the clinician see it: a person's name, or null. */
@@ -96,7 +101,8 @@ export function normalizeShareEmail(value: string): string | null {
 export class PatientSharesService implements BeforeApplicationShutdown {
   private readonly environment = getEnvironment();
   private readonly logger = new Logger(PatientSharesService.name);
-  private readonly emails = new AfterResponseTasks(this.logger, 'Sharing email could not be sent');
+  private readonly emails = new AfterResponseTasks(this.logger, 'Sharing email could not be sent',
+    'SHARING_EMAIL_SEND_FAILED');
   private readonly key: Buffer | null = this.environment.OTP_HMAC_KEY_B64
     ? Buffer.from(this.environment.OTP_HMAC_KEY_B64, 'base64')
     : this.environment.NODE_ENV === 'production' ? null : localSearchKey;
@@ -373,6 +379,7 @@ export class PatientSharesService implements BeforeApplicationShutdown {
       duration: row.duration_preset, startsAt: new Date(row.starts_at), expiresAt: new Date(row.expires_at),
       clinicianName: shownClinicianName(row.clinician_name), facilityName: row.facility_name,
       replacedConsentGrantId: row.replaced_consent_grant_id, replayed: row.replayed,
+      emailsClinician: row.replayed ? null : Boolean(row.notify_email),
     };
   }
 
@@ -386,6 +393,7 @@ export class PatientSharesService implements BeforeApplicationShutdown {
     this.emails.run(correlationId, async () => {
       const delivery = await this.notification.deliverShareReceived({ consentGrantId: row.consent_grant_id, recipient,
         ...(facilityName ? { facilityName } : {}), correlationId });
+      this.emails.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Share-received email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

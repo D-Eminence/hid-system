@@ -108,7 +108,7 @@ describe('ProviderEnrollmentController', () => {
     // Novu never expires the public patient enrollment cookie at sign-in.
     expect(res.clearCookie).not.toHaveBeenCalledWith('hid_enrollment', expect.anything());
     expect(answer).toEqual({ activated: true, organizationId: 'organization-1', facilityId: 'facility-1',
-      accountId: 'account-1', actor: loginResult.actor, expiresAt: '2030-01-01T00:00:00.000Z' });
+      accountId: 'account-1', signedIn: true, actor: loginResult.actor, expiresAt: '2030-01-01T00:00:00.000Z' });
     expect(answer).not.toHaveProperty('status');
   });
 

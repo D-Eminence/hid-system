@@ -5,7 +5,8 @@ const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? valu
 
 export class CreateDispensingDto {
   @IsInt() @Min(1) expectedWorkItemVersion!: number;
-  @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) quantityDispensed!: number;
+  /** At most what the database keeps (numeric(12,4), 0023): a scanned barcode in this field is refused, not a fault. */
+  @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) @Max(99_999_999.9999) quantityDispensed!: number;
   @Transform(trim) @IsString() @Length(1, 80) quantityUnit!: string;
   @Transform(trim) @IsString() @Length(8, 500) reason!: string;
   /** BILL-1 (0162): take a stock-kept item from this batch only (else expiry first). */

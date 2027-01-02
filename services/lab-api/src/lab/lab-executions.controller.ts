@@ -2,7 +2,7 @@ import { Body,Controller,Get,Headers,HttpCode,Param,ParseUUIDPipe,Post,Req } fro
 import { AuditAction,RequirePermissions } from '../common/decorators';
 import { requireIdempotencyKey } from '../common/idempotency';
 import { requireRequestContext,type HidRequest } from '../common/request-context';
-import { CompleteExecutionDto,CorrectResultDto,EnterResultDto,GovernResultDto,StartExecutionDto } from './dto/execution.dto';
+import { CompleteExecutionDto,CorrectResultDto,EnterResultDto,GovernResultDto,StartExecutionDto,WithdrawResultDto } from './dto/execution.dto';
 import { LabExecutionsService } from './lab-executions.service';
 
 @Controller('lab')
@@ -29,6 +29,8 @@ export class LabExecutionsController {
  verify(@Param('resultId',new ParseUUIDPipe({version:'4'})) resultId:string,@Body() input:GovernResultDto,@Headers('idempotency-key') key:string|undefined,@Req() request:HidRequest){return this.executions.verifyResult(requireRequestContext(request),resultId,input,requireIdempotencyKey(key));}
  @Post('results/:resultId/release') @RequirePermissions('lab.result.release')
  release(@Param('resultId',new ParseUUIDPipe({version:'4'})) resultId:string,@Body() input:GovernResultDto,@Headers('idempotency-key') key:string|undefined,@Req() request:HidRequest){return this.executions.releaseResult(requireRequestContext(request),resultId,input,requireIdempotencyKey(key));}
+ @Post('results/:resultId/withdraw') @HttpCode(200) @RequirePermissions('lab.result.entered-in-error') @AuditAction('lab.result.withdraw.request')
+ withdraw(@Param('resultId',new ParseUUIDPipe({version:'4'})) resultId:string,@Body() input:WithdrawResultDto,@Headers('idempotency-key') key:string|undefined,@Req() request:HidRequest){return this.executions.withdrawResult(requireRequestContext(request),resultId,input,requireIdempotencyKey(key));}
  @Get('results/:resultId/history') @RequirePermissions('lab.result.released.read')
  history(@Param('resultId',new ParseUUIDPipe({version:'4'})) resultId:string,@Req() request:HidRequest){return this.executions.getResultHistory(requireRequestContext(request),resultId);}
  @Get('ehr-orders/:sourceEhrOrderId/released-results') @RequirePermissions('lab.result.released.read') @AuditAction('lab.result.released.list.request')

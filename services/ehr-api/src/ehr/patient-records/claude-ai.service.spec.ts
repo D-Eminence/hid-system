@@ -1,5 +1,6 @@
 import { ClaudeAiService } from './claude-ai.service';
-import { evidence } from './patient-evidence.types';
+import { STAFF_ANSWER_LIMIT } from './staff-chat-allergies';
+import { evidence, MERGED_RECORD_LABEL } from './patient-evidence.types';
 import { selectEvidence } from './patient-evidence.selection';
 const mockEnvironment = { ANTHROPIC_API_KEY: 'synthetic-key-never-a-real-credential', ANTHROPIC_PROCESSING_APPROVED: true,
   AI_GENERATION_MODEL_ID: 'claude-sonnet-4-6', AI_REQUEST_TIMEOUT_MS: 20000 };
@@ -50,6 +51,23 @@ describe('Direct Claude generation contract', () => {
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
     await new ClaudeAiService().answer('What?', [{ title: 'Synthetic note', content: 'Synthetic' }], [], AbortSignal.timeout(1000));
     expect(JSON.parse(JSON.parse(fetchMock.mock.calls[2][1].body).messages.at(-1).content).authorizedRecords[0]).not.toHaveProperty('origin');
+  });
+  it('ID-8b (F8): tells the model which records are of a record merged into this one, and asks it to say so', async () => {
+    const own = evidence({ kind: 'prescription', id: '22222222-2222-4222-8222-222222222211', version: '1', title: 'Own tablet',
+      recordedAt: '2026-10-03T00:00:00Z', effectiveAt: null, provenance: 'Clinician prescription', quality: 'active', fields: {} });
+    const merged = evidence({ kind: 'prescription', id: '22222222-2222-4222-8222-222222222212', version: '1',
+      title: 'Merged record tablet', recordedAt: '2026-10-04T00:00:00Z', effectiveAt: null, provenance: 'Clinician prescription',
+      quality: 'active', fields: {}, fromMergedRecord: true });
+    fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Facts.', references: [1, 2] }] })));
+    await new ClaudeAiService().answer('What does the patient take?', [own, merged], [], AbortSignal.timeout(1000), undefined,
+      'staff');
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const records = JSON.parse(body.messages.at(-1).content).authorizedRecords;
+    expect(records[0]).not.toHaveProperty('mergedRecord');
+    expect(records[1].mergedRecord).toBe(MERGED_RECORD_LABEL);
+    expect(body.system).toContain('A record with mergedRecord was recorded in another record of this patient');
+    // Kept out of the content and hash, as origin is.
+    expect(merged.content).not.toContain('merged');
   });
   it('interprets a natural purpose question and sends bounded prior turns to the fixed first-party API', async () => {
     fetchMock.mockResolvedValue(payload(JSON.stringify({ intent: 'conversation', answer: 'I can explain your released notes.', query: '' })));
@@ -127,6 +145,17 @@ describe('Direct Claude generation contract', () => {
     // A clinician asking about a doctor or a relative in this patient's own record is not refused.
     expect(planBody.system).toContain('Clinicians, relatives and other people named in this patient\'s own record are part of it');
     expect(planBody.system).toContain('Only a question about a different patient');
+    expect(planBody.system).toContain('name every allergy in those sources, written as it is recorded, with its reaction and how severe it is, the most severe first');
+    expect(planBody.system).toContain('give both and say that they do not agree: never decide which one is right');
+    expect(planBody.system).toContain('For those questions also: when leftOut is more than 0, or cut is true, say that there are more allergies in the chart than you were given; when the list is empty, say');
+    expect(planBody.system).toContain('Health ID writes the allergies in the chart under every answer from the record: do not write such a line yourself.');
+    expect(planBody.system).toContain('group similar entries instead of listing each one (never the allergies)');
+    expect(planBody.system).toContain('say that the allergy list in the chart is empty, and still give the patient\'s own words when there are any. For every question: never say or imply that the patient has no allergies');
+    expect(planBody.system).toContain('Never say or imply that a medicine, vaccine or treatment is safe for the patient or can be given');
+    expect(planBody.system).not.toContain('are not in the evidence');
+    expect(planBody.system).toContain('give it as what that record said on that date, never as true today');
+    expect(planBody.system).toContain('A question about allergies, or whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.');
+    expect(planBody.system).not.toContain('what an earlier result or diagnosis means');
     expect(planBody.system).not.toContain('names another person');
     expect(planBody.system).not.toContain('Do not interpret what a lab result');
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
@@ -138,7 +167,9 @@ describe('Direct Claude generation contract', () => {
     await new ClaudeAiService().plan('What does that mean?', [], AbortSignal.timeout(1000), 'patient');
     const planBody = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(planBody.system).toContain('Do not interpret what a lab result or a diagnosis means');
-    expect(planBody.system).toContain('uses intent=records, never conversation');
+    expect(planBody.system).toContain('what an earlier result or diagnosis means uses intent=records, never conversation');
+    expect(planBody.system).not.toContain('whether a medicine, vaccine');
+    expect(planBody.system).not.toContain('allergies saved in the chart');
     expect(planBody.system).not.toContain('one patient only');
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
     await new ClaudeAiService().answer('What?', [{ title: 'Synthetic result', content: 'Synthetic' }], [], AbortSignal.timeout(1000), undefined, 'patient');
@@ -146,7 +177,39 @@ describe('Direct Claude generation contract', () => {
     expect(system).toContain('Do not write a "talk to your doctor" line yourself');
     expect(system).toContain('correctionPending has no value');
   });
-  it('limits patient answers to 3800 characters so the server lines fit, and keeps 4000 for staff', async () => {
+  it('tells the model when only the chart\'s allergies were found: it may say so without a reference, and never that there is nothing', async () => {
+    const allergy = evidence({ kind: 'allergy', id: 'a', version: '1:x', title: 'Allergies recorded in the chart', recordedAt: null, effectiveAt: null,
+      provenance: 'Recorded by health workers', quality: 'recorded', fields: { allergies: [{ substance: 'Penicillin' }], total: 1, leftOut: 0 } });
+    const note = { title: 'Synthetic note', content: 'Synthetic' };
+    const sent = async (sources: Parameters<ClaudeAiService['answer']>[1]) => {
+      fetchMock.mockReset().mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'explanation', text: 'Nothing matching was found.', references: [] }] })));
+      await expect(new ClaudeAiService().answer('Malaria?', sources, [], AbortSignal.timeout(1000), undefined, 'staff')).resolves.toBe('Nothing matching was found.');
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      return { system: body.system as string, user: JSON.parse(body.messages.at(-1).content) as { availability: string; authorizedRecords: Record<string, unknown>[] } };
+    };
+    const only = await sent([allergy]);
+    expect(only.user.availability).toMatch(/^ALLERGIES ONLY: /);
+    expect(only.user.authorizedRecords[0]).toMatchObject({ number: 1, kind: 'allergy', origin: 'Recorded by a health worker' });
+    expect(only.system).toContain('Only the allergies saved in the chart were found this time.');
+    // An empty list alone: there is nothing to answer from, and it says so.
+    const empty = await sent([evidence({ kind: 'allergy', id: 'a', version: '0:x', title: 'Allergy list in the chart (empty)', recordedAt: null, effectiveAt: null,
+      provenance: 'Nothing is in the list', quality: 'recorded', fields: { allergies: [], total: 0, leftOut: 0 } })]);
+    expect(empty.system).toContain('Only the allergy list was read this time, and it is empty. If the question is about allergies'); expect(empty.system).not.toContain('Only the allergies saved in the chart were found');
+    const both = await sent([allergy, note]);
+    expect(both.user.availability).toBe('Current authorized patient evidence retrieved.');
+    expect(both.system).not.toContain('Only the allergies saved in the chart were found');
+  });
+  it('gives the model an allergy\'s own "[2]" in round brackets: repeated as it is recorded, it would be taken for a reference', async () => {
+    const fields = { allergies: [{ substance: 'Penicillin [2]' }], total: 1, leftOut: 0 };
+    const allergy = evidence({ kind: 'allergy', id: 'a', version: '1:x', title: 'Allergies recorded in the chart', recordedAt: null, effectiveAt: null,
+      provenance: 'Recorded by health workers', quality: 'recorded', fields });
+    fetchMock.mockReset().mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Penicillin (2).', references: [1] }] })));
+    await expect(new ClaudeAiService().answer('Allergies?', [allergy, { title: 'Note [3]', content: 'See [3].' }], [], AbortSignal.timeout(1000), undefined, 'staff')).resolves.toBe('Penicillin (2). [1]');
+    const sent = JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).messages.at(-1).content).authorizedRecords as { content: string }[];
+    expect(sent[0]!.content).toContain('Penicillin (2)'); expect(sent[0]!.content).not.toContain('[2]');
+    expect(sent[1]!.content).toBe('See [3].'); expect(allergy.fields).toEqual(fields);
+  });
+  it('limits answers so the server\'s lines fit: 3800 characters for a patient, a little more for staff', async () => {
     const long = JSON.stringify({ blocks: [{ kind: 'record', text: 'x'.repeat(1900), references: [1] },
       { kind: 'record', text: 'y'.repeat(1900), references: [1] }] });
     const source = [{ title: 'Synthetic note', content: 'Synthetic' }];
@@ -154,6 +217,10 @@ describe('Direct Claude generation contract', () => {
     await expect(new ClaudeAiService().answer('Q', source, [], AbortSignal.timeout(1000), undefined, 'patient')).rejects.toThrow('size');
     fetchMock.mockResolvedValue(payload(long));
     await expect(new ClaudeAiService().answer('Q', source, [], AbortSignal.timeout(1000), undefined, 'staff')).resolves.toHaveLength(3810);
+    fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [1950, STAFF_ANSWER_LIMIT - 1959].map(size => ({ kind: 'record', text: 'x'.repeat(size), references: [1] })) })));
+    await expect(new ClaudeAiService().answer('Q', source, [], AbortSignal.timeout(1000), undefined, 'staff')).rejects.toMatchObject({ category: 'answer_too_long' });
+    fetchMock.mockResolvedValue(payload(JSON.stringify({ intent: 'conversation', answer: 'z'.repeat(STAFF_ANSWER_LIMIT + 1), query: '' })));
+    await expect(new ClaudeAiService().plan('Hello', [], AbortSignal.timeout(1000), 'staff')).rejects.toThrow();
     fetchMock.mockResolvedValue(payload(JSON.stringify({ intent: 'conversation', answer: 'z'.repeat(3900), query: '' })));
     await expect(new ClaudeAiService().plan('Hello', [], AbortSignal.timeout(1000), 'patient')).rejects.toThrow();
   });
@@ -194,8 +261,8 @@ describe('Staff answers get room for a whole-record question; patient limits sta
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: Array.from({ length: 5 }, () => ({ kind: 'record', text: 'w'.repeat(1700), references: [1] })) })));
     await expect(new ClaudeAiService().answer('Summarise', source, [], AbortSignal.timeout(1000), undefined, 'staff'))
       .rejects.toMatchObject({ category: 'answer_too_long' });
-    // A plain-text answer (no evidence) keeps the 4000 limit.
-    fetchMock.mockResolvedValue(payload('t'.repeat(4001)));
+    // A plain-text answer (no evidence) has the same limit.
+    fetchMock.mockResolvedValue(payload('t'.repeat(STAFF_ANSWER_LIMIT + 1)));
     await expect(new ClaudeAiService().answer('Hello', [], [], AbortSignal.timeout(1000), undefined, 'staff'))
       .rejects.toMatchObject({ category: 'answer_too_long' });
   });

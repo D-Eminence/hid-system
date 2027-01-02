@@ -7,7 +7,10 @@ COPY gateway/proxy-headers.conf /tmp/hid-proxy-headers.conf
 FROM nginxinc/nginx-unprivileged@sha256:782bb89768cc87b7f95c18b95baa1af250e5d451f26794f59363540161147c01 AS runtime
 # Pin fixes from the base's signed Alpine 3.24 repository. Keep the existing
 # unprivileged runtime and regex pin; fail if a reviewed package is unavailable.
-# musl 1.2.6-r3 fixes CVE-2026-107891 (High; musl and musl-utils 1.2.6-r2 in the base).
+# musl 1.2.6-r5 keeps -r3's fix for CVE-2026-107891 (High; musl and musl-utils 1.2.6-r2 in the base).
+# It adds Alpine's fix for OVE-20261229-0001 (netlink replies that are not from the kernel or are
+# cut short are ignored; the aports 3.24-stable musl APKBUILD secfixes). Alpine 3.24 replaced -r3
+# with -r5 on 2026-12-30 at 00:37 UTC.
 # libxslt 1.1.43-r4 fixes CVE-2026-125350, CVE-2026-87636 and CVE-2026-9947
 # (High; 1.1.43-r3 in the base, a dependency of the nginx xslt module).
 # libxml2 2.13.9-r5 keeps -r3's fix for CVE-2026-86144 (High; 2.13.9-r2 in the base, XInclude
@@ -38,7 +41,7 @@ USER 0
 # curl fix is available in this Alpine branch. Keep nginx modules installed.
 RUN apk del --no-cache curl \
     && apk add --no-cache 'pcre2=10.49-r0' 'libexpat=2.11.0-r0' 'zlib=1.4-r0' 'libx11=1.8.14-r0' 'brotli-libs=1.2.1-r0' \
-       'musl=1.2.6-r3' 'musl-utils=1.2.6-r3' 'libxslt=1.1.43-r4' 'libxml2=2.13.9-r5' \
+       'musl=1.2.6-r5' 'musl-utils=1.2.6-r5' 'libxslt=1.1.43-r4' 'libxml2=2.13.9-r5' \
        'libssl3=3.5.10-r0' 'libcrypto3=3.5.10-r0' \
        'busybox=1.37.0-r35' 'busybox-binsh=1.37.0-r35' 'ssl_client=1.37.0-r35' \
     && apk add --no-cache -X https://nginx.org/packages/alpine/v3.24/main \

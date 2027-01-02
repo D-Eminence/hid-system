@@ -9,7 +9,7 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { createValidationPipe } from '../../common/validation-pipe';
 import { getEnvironment, resetEnvironmentForTests } from '../../config/environment';
 import { matchAllergies } from '../allergies/allergy-match';
-import { warningToken } from '../allergies/allergy-reader';
+import { PATIENT_OWN_ALLERGIES_SQL, warningToken } from '../allergies/allergy-reader';
 import { CreatePrescriptionDto, CreatePrescriptionWithDetailsDto, OrderStatus } from '../shared/clinical.dto';
 import { CreatePrescriptionBodyPipe, PRESCRIPTION_DISPENSING_DETAILS_OFF,
   PrescriptionDispensingDetails } from './prescription-dispensing-details';
@@ -83,6 +83,7 @@ const harness = (enabled: boolean | undefined, values: Partial<Record<string, un
     // statement is a prescription statement.
     if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: true }] };
     if (/from ehr\.recorded_allergies/.test(sql)) return { rows: recorded };
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
     if (/pg_advisory_xact_lock|recorded_allergies|patient_reported_health_profiles|prescription_allergy_acknowledgements/
       .test(sql)) return { rows: [] };
     return { rows: [row(/medication_strength/.test(sql), values)] };
@@ -182,6 +183,14 @@ describe('prescription dispensing details: on', () => {
     expect(input).toMatchObject({ durationValue: 3650, quantityToDispense: 99_999_999.9999 });
     await expect(pipe(true).transform({ ...body, durationValue: 1, durationUnit: 'month', quantityToDispense: 0.0001,
       quantityUnit: 'g' })).resolves.toBeInstanceOf(CreatePrescriptionWithDetailsDto);
+  });
+
+  // Nine digits passed, and the database's numeric(12,4) refused the prescription with a 500. With the details or without.
+  it.each([true, false])('takes a dose up to the most the database keeps, and no more (details on: %s)', async (on) => {
+    const dose = (doseQuantity: number) => pipe(on).transform({ ...body, doseQuantity, doseUnit: 'mg' });
+    await expect(dose(99_999_999.9999)).resolves.toMatchObject({ doseQuantity: 99_999_999.9999 });
+    expect(await refusal(dose(100_000_000))).toMatchObject({ status: 400, code: 'VALIDATION_FAILED',
+      errors: [{ field: 'doseQuantity' }] });
   });
 
   it('still refuses an unknown field', async () => {

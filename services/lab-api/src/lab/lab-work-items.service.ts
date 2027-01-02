@@ -7,6 +7,7 @@ import { requestDigest } from '../common/idempotency';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
+import { labBillField, labWorkItemBills } from './lab-work-item-bills';
 import type { AcceptEhrLabOrderCommand, LabWorkItemResult } from './lab-work-items.types';
 import { LabOrderRouteAccess, basisDetails } from './order-route-access';
 import { LabOrderRouteCards, type OrderRouteCard, type WorkItemRoutePatient } from './order-route-cards';
@@ -61,9 +62,11 @@ const WORK_ITEM_COLUMNS = ['id', 'patient_id', 'facility_id', 'ordering_facility
  * tests.
  *
  * A work item is open until every test it asks for has a result whose current
- * version is released and not marked entered in error (the same released truth
- * staff and the staff chat read, STAFF_LAB_QUERY); a work item without a
- * requested test is open. Every relation is read under the session's
+ * version is released and no version was withdrawn (the same released truth
+ * staff and the staff chat read, STAFF_LAB_QUERY), or a withdrawn one and no
+ * other sample with work left (not yet taken, taken or received, without a
+ * withdrawn result): such a work item is closed and `withdrawn`. A work item
+ * without a requested test is open. Every relation is read under the session's
  * row-level security, so a member sees only what the list itself may show.
  * An execution's requested test always belongs to its accession's work item
  * (lab.validate_execution_insert; requested tests, accessions and executions'
@@ -76,7 +79,8 @@ const WORK_ITEM_COLUMNS = ['id', 'patient_id', 'facility_id', 'ordering_facility
  * (release, result at that version, execution) once, kept by requested test
  * (MATERIALIZED, so never re-read per work item); each work item and its
  * requested test once; the accession and specimens only for the 200 rows
- * answered. That is 5 checks per done work item, 2 per open one, plus 2 per
+ * answered. The withdrawals are read once too, with the result, execution and
+ * specimens of each (a few rows), and not looked for again per release. That is 5 checks per done work item, 2 per open one, plus 2 per
  * row answered (the oldest-200 query read 3 per work item, the first open-first
  * query 10). The facility test ($1, which row-level security already requires)
  * keeps every read within the facility, before any row's check. Known limit
@@ -93,32 +97,67 @@ const WORK_ITEM_COLUMNS = ['id', 'patient_id', 'facility_id', 'ordering_facility
  * for 200 rows, against 0.8-1.2 s for this query (PostgreSQL 16, a shared
  * 4-CPU 2.8 GHz Xeon). So the setting roughly doubles the list's database time.
  */
-export const WORK_LIST_QUERY = `with released_tests as materialized (
+const workItemsQuery = (only: { results: string; items: string; shown: string }) => `with withdrawn_results as materialized (
+    select r.id,e.requested_test_id,e.accession_id,e.specimen_id from lab.result_invalidations i
+    join lab.results r on r.id=i.result_id
+    join lab.test_executions e on e.id=r.execution_id
+    where i.facility_id=$1::uuid and e.facility_id=$1::uuid${only.results}),
+  released_tests as materialized (
     select e.requested_test_id from lab.result_releases rel
     join lab.results r on r.id=rel.result_id and r.current_version=rel.result_version
     join lab.test_executions e on e.id=r.execution_id
-    where rel.facility_id=$1::uuid and e.facility_id=$1::uuid
-      and not exists(select 1 from lab.result_invalidations i where i.result_id=r.id and i.result_version=r.current_version)),
+    where rel.facility_id=$1::uuid and e.facility_id=$1::uuid${only.results}
+      and not exists(select 1 from withdrawn_results v where v.id=r.id)),
+  finished_tests as materialized (
+    select requested_test_id,false as withdrawn from released_tests
+    union all
+    select v.requested_test_id,true from withdrawn_results v
+    where not exists(select 1 from released_tests d where d.requested_test_id=v.requested_test_id)
+      and not exists(select 1 from lab.specimens s
+        where s.accession_id=v.accession_id and s.status in ('required','collected','received')
+        and not exists(select 1 from withdrawn_results o where o.specimen_id=s.id))),
   shown as (
     select x.* from (
       select ${WORK_ITEM_COLUMNS},
-        not bool_and(d.requested_test_id is not null) as open_work
+        not bool_and(d.requested_test_id is not null) as open_work,
+        bool_and(d.requested_test_id is not null) and bool_or(d.withdrawn) as withdrawn
       from lab.work_items w
       left join lab.work_item_requested_tests t on t.work_item_id=w.id
-      left join released_tests d on d.requested_test_id=t.id
-      where w.facility_id=$1::uuid
-      group by w.id) x
-    where x.open_work or x.accepted_at >= ($2::date::timestamp at time zone 'Africa/Lagos')
-    order by ${workOrder('x')} limit 200)
+      left join finished_tests d on d.requested_test_id=t.id
+      where w.facility_id=$1::uuid${only.items}
+      group by w.id) x${only.shown})
 select w.id::text,w.patient_id::text,w.facility_id::text,w.ordering_facility_id::text,
   w.source_ehr_order_id::text,w.source_ehr_order_version::text,w.source_encounter_id::text,w.status,w.priority,
   w.accepted_by::text,w.accepted_at,w.row_version::text,w.created_at,w.order_route_id::text,
   w.request_group_id::text,w.test_name,w.clinical_indication,
   a.id::text as accession_id,
-  a.accession_number,w.open_work,array_remove(array_agg(s.status order by s.created_at),null) as specimen_statuses from shown w
+  a.accession_number,w.open_work,w.withdrawn,array_remove(array_agg(s.status order by s.created_at),null) as specimen_statuses from shown w
   left join lab.accessions a on a.work_item_id=w.id left join lab.specimens s on s.accession_id=a.id
-  group by ${WORK_ITEM_COLUMNS},w.open_work,a.id,a.accession_number
+  group by ${WORK_ITEM_COLUMNS},w.open_work,w.withdrawn,a.id,a.accession_number
   order by ${workOrder('w')}`;
+
+export const WORK_LIST_QUERY = workItemsQuery({ results: '', items: '', shown: `
+    where x.open_work or x.accepted_at >= ($2::date::timestamp at time zone 'Africa/Lagos')
+    order by ${workOrder('x')} limit 200` });
+
+/**
+ * The one work item (if any) whose accession number is $2, in the work list's
+ * columns, however old it is and however much work is newer: the number is
+ * unique, and is on the tube and the slip.
+ */
+const accessionIs = (column: string) =>
+  `(select a.${column} from lab.accessions a where a.facility_id=$1::uuid and a.accession_number=$2)`;
+export const WORK_ITEM_BY_ACCESSION_QUERY = workItemsQuery({ results: ` and e.accession_id=${accessionIs('id')}`,
+  items: ` and w.id=${accessionIs('work_item_id')}`, shown: '' });
+
+/** An accession number as typed or scanned, trimmed and in capitals as Lab stores it (LAB-YYYYMMDD-nnnnnnnnnn). */
+function accessionNumberOf(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (!/^[A-Z0-9-]{1,64}$/.test(text)) {
+    throw new DomainProblem(400, 'INVALID_ACCESSION_NUMBER', 'accessionNumber must be one sample number');
+  }
+  return text;
+}
 
 @Injectable()
 export class LabWorkItemsService {
@@ -237,7 +276,10 @@ export class LabWorkItemsService {
       // the read row above, which already names the patient.
       const own = row.order_route_id ? undefined
         : await this.ownPatients.patients(client, [row.id], context.correlationId);
-      return { ...this.project(row, cards?.get(row.id), own?.get(row.id)), ...clinicalIndication(row) };
+      // BILL-1 (3A): its bill badge, which names no patient; none when billing is not set up.
+      const bills = await labWorkItemBills(client, [row.id]);
+      return { ...this.project(row, cards?.get(row.id), own?.get(row.id)), ...clinicalIndication(row),
+        ...labBillField(bills.get(row.id)) };
     });
   }
 
@@ -250,7 +292,10 @@ export class LabWorkItemsService {
    * Lagos day 90 days before today (Q123 A), which the answer carries. Each item
    * says whether it still has work to do (`openWork`, the open_work the list
    * is ordered by: false once every test it asks for has a released result,
-   * so the website can show it as done). A same-facility row also carries
+   * so the website can show it as done), and whether it is closed because its
+   * result was withdrawn (`withdrawn: true`, else absent). With an
+   * `accessionNumber` the answer has the one work item with that number, or
+   * none, without the window or the 200-row limit. A same-facility row also carries
    * its request's clinical information (`clinicalIndication`, null when the
    * EHR sent none). A route-backed row carries its route card and, while the
    * route allows a read, its patient (C12). This facility's own row carries
@@ -265,14 +310,16 @@ export class LabWorkItemsService {
    * orders between facilities and work on them are on, read after the
    * transaction (FEAS R4, V11).
    */
-  async list(context: DataAccessContext) {
+  async list(context: DataAccessContext, accessionNumber?: string) {
     if (!context.actor.permissions.includes('lab.work-item.read')) {
       throw new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab work-item read permission is required');
     }
-    const since = workListSince();
+    const [query, wanted] = accessionNumber === undefined ? [WORK_LIST_QUERY, workListSince()] as const
+      : [WORK_ITEM_BY_ACCESSION_QUERY, accessionNumberOf(accessionNumber)] as const;
+    const since = accessionNumber === undefined ? wanted : workListSince();
     const page = await this.database.withTransaction(context, async (client) => {
       const result = await client.query<WorkItemRow & { test_name:string; accession_id:string|null; accession_number:string|null;
-        open_work:boolean; specimen_statuses:string[]|null }>(WORK_LIST_QUERY, [context.facilityId, since]);
+        open_work:boolean; withdrawn:boolean|null; specimen_statuses:string[]|null }>(query, [context.facilityId, wanted]);
       const routed = result.rows.filter((row) => row.order_route_id).map((row) => row.id);
       const cards = await this.routeCards.cards(client, routed, context.correlationId);
       const ownIds = result.rows.filter((row) => !row.order_route_id).map((row) => row.id);
@@ -281,10 +328,12 @@ export class LabWorkItemsService {
       // 0133. A failure fails the list: its audit rows need the basis.
       const bases = await this.ownWork.bases(client, ownIds, context.correlationId);
       await this.auditShownPatients(client, context, result.rows, cards, own, bases);
+      // BILL-1 (3A): each row's bill badge, which names no patient; none when billing is not set up.
+      const bills = await labWorkItemBills(client, result.rows.map((row) => row.id));
       const receiving = await this.routeCards.receiving(client, context);
       return { items: result.rows.map((row) => ({ ...this.project(row, cards.get(row.id), own.get(row.id)),testName:row.test_name,
         accessionId:row.accession_id,accessionNumber:row.accession_number,specimenStatuses:row.specimen_statuses ?? [],
-        openWork:row.open_work, ...clinicalIndication(row) })),
+        openWork:row.open_work, ...(row.withdrawn ? { withdrawn:true } : {}), ...clinicalIndication(row), ...labBillField(bills.get(row.id)) })),
       since, ...receiving, ...this.routeCards.lateCorrection(context), ...this.routeCards.cannotComplete(context) };
     });
     return { ...page, ...(await this.routeCards.flags()) };

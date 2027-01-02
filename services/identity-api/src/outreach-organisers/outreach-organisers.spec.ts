@@ -11,13 +11,14 @@ import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import type { TurnstileService } from '../auth/turnstile.service';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, HidRequest, PlatformAdminContext } from '../common/request-context';
-import { resetEnvironmentForTests } from '../config/environment';
+import { getEnvironment, resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { PlatformControlCommandDto } from '../admin/dto/admin-command.dto';
 import { IdentityController } from '../identity/identity.controller';
 import type { OrganizationProfileCompletionService } from '../identity/organization-profile-completion.service';
-import { ActivateOutreachOrganiserDto, StartOutreachGroupForAccountDto, StartOutreachOrganiserSignupDto } from './dto/outreach-organiser.dto';
-import { OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService } from './outreach-invitations.service';
+import { ActivateOutreachOrganiserDto, RemoveOutreachTeamMemberDto, StartOutreachGroupForAccountDto, StartOutreachOrganiserSignupDto } from './dto/outreach-organiser.dto';
+import { OutreachTeamController } from './outreach-invitations.controller';
+import { OUTREACH_INVITATION_REFUSALS, OUTREACH_TEAM_REFUSALS, OutreachInvitationsService } from './outreach-invitations.service';
 import { decryptOutreachPhone, domainHmac, encryptOutreachPhone, normalizeOutreachPhone, outreachKey,
   reservedOrganiserName, OUTREACH_ORGANISER_TERMS_VERSIONS } from './outreach-organiser-crypto';
 import { assertOutreachSignupOpen } from './outreach-organiser-gate';
@@ -620,6 +621,82 @@ describe('OutreachInvitationsService', () => {
   });
 });
 
+describe('The organiser ends a volunteer\'s access (0179)', () => {
+  const membershipId = '6d2dafaf-5e78-4a3c-9f8d-3b4c5d6e7f80';
+  const serviceWith = (actor: jest.Mock) => {
+    const db = database({ actor });
+    return { db, service: new OutreachInvitationsService(db as unknown as DatabaseService, {} as never) };
+  };
+
+  it('calls 0179\'s command with the membership and the reason, and answers the contract\'s four fields', async () => {
+    const actor = jest.fn(async () => ({ rows: [{ membership_id: membershipId, ended_at: new Date('2026-12-28T09:00:00.000Z'),
+      campaigns_handed_over: 2 }] }));
+    const { service } = serviceWith(actor);
+    const context = staffContext(['outreach_organiser']);
+    await expect(service.removeMember(context, membershipId, 'Moved away')).resolves.toEqual({ membershipId, status: 'ended',
+      endedAt: '2026-12-28T09:00:00.000Z', campaignsHandedOver: 2 });
+    expect(actor).toHaveBeenLastCalledWith('select * from identity.end_outreach_team_membership($1,$2)', [membershipId, 'Moved away']);
+    await service.removeMember(context, membershipId);
+    expect(actor).toHaveBeenLastCalledWith('select * from identity.end_outreach_team_membership($1,$2)', [membershipId, null]);
+  });
+
+  it('refuses anyone who is not the organiser there without asking the database', async () => {
+    const { db, service } = serviceWith(jest.fn());
+    for (const roles of [['outreach_volunteer'], ['org_admin'], []]) {
+      await expect(service.removeMember(staffContext(roles), membershipId)).rejects.toMatchObject({ status: 403,
+        code: 'OUTREACH_ORGANISER_REQUIRED' });
+    }
+    expect(db.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it('answers each refusal of 0179 plainly, and anything else as 503', async () => {
+    for (const [message, status, code] of [['OUTREACH_TEAM_MEMBER_NOT_FOUND', 404, 'OUTREACH_TEAM_MEMBER_NOT_FOUND'],
+      ['OUTREACH_TEAM_MEMBER_ORGANISER', 409, 'OUTREACH_TEAM_MEMBER_ORGANISER'],
+      ['OUTREACH_TEAM_REASON_INVALID', 400, 'OUTREACH_TEAM_REASON_INVALID'],
+      ['OUTREACH_ORGANISER_PERMISSION_DENIED', 403, 'OUTREACH_ORGANISER_REQUIRED'],
+      ['connection lost', 503, 'OUTREACH_TEAM_UNAVAILABLE']] as const) {
+      const { service } = serviceWith(jest.fn(async () => { throw Object.assign(new Error(message), { code: 'P0001' }); }));
+      await expect(service.removeMember(staffContext(['outreach_organiser']), membershipId)).rejects.toMatchObject({ status, code });
+    }
+    const { service } = serviceWith(jest.fn(async () => ({ rows: [] })));
+    await expect(service.removeMember(staffContext(['outreach_organiser']), membershipId)).rejects.toMatchObject({ status: 503 });
+  });
+
+  const migration = join(__dirname, '../../../ehr-api/database/migrations/0179_outreach_team_member_removal.sql');
+  (existsSync(migration) ? it : it.skip)('answers every refusal the migration in this tree raises, and no other', () => {
+    const raised = [...readFileSync(migration, 'utf8').matchAll(/message\s*=\s*'([A-Z_]+)'/g)].map((m) => m[1]);
+    expect([...new Set(raised)].sort()).toEqual(OUTREACH_TEAM_REFUSALS.map(([code]) => code).sort());
+  });
+
+  it('takes an optional reason of at most 300 characters, trimmed, and nothing else', async () => {
+    const check = async (body: Record<string, unknown>) => {
+      const input = plainToInstance(RemoveOutreachTeamMemberDto, body);
+      return { input, errors: await validate(input, { whitelist: true, forbidNonWhitelisted: true }) };
+    };
+    for (const body of [{}, { reason: '' }, { reason: '   ' }]) {
+      const { input, errors } = await check(body);
+      expect(errors).toEqual([]);
+      expect(input.reason).toBeUndefined();
+    }
+    const trimmed = await check({ reason: `  ${'x'.repeat(300)}\n` });
+    expect(trimmed.errors).toEqual([]);
+    expect(trimmed.input.reason).toBe('x'.repeat(300));
+    for (const body of [{ reason: 'x'.repeat(301) }, { reason: 7 }, { reason: 'a\u0000b' }, { membershipId }]) {
+      expect((await check(body)).errors).not.toEqual([]);
+    }
+  });
+
+  it('needs outreach.campaign.write, as inviting does, and passes the request\'s own group', async () => {
+    expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, OutreachTeamController.prototype.remove)).toEqual(['outreach.campaign.write']);
+    const removeMember = jest.fn(async () => ({ status: 'ended' }));
+    const context = staffContext(['outreach_organiser']);
+    const controller = new OutreachTeamController({ removeMember } as unknown as OutreachInvitationsService);
+    await controller.remove(membershipId, { reason: 'Moved away' }, { ...request(), ...context } as unknown as HidRequest);
+    expect(removeMember).toHaveBeenCalledWith(expect.objectContaining({ facilityId: context.facilityId,
+      membershipId: context.membershipId, purposeOfUse: 'healthcare-operations' }), membershipId, 'Moved away');
+  });
+});
+
 describe('OutreachOrganisersAdminService', () => {
   beforeEach(() => setEnvironment());
   const admin: PlatformAdminContext = { correlationId, purposeOfUse: 'healthcare-operations', actor: { kind: 'staff', id: 'staff:support',
@@ -792,6 +869,13 @@ describe('Support deletes a registered person\'s details at their request (0116)
 describe('OutreachRetentionSweeper (owner decision 3: 1 year, then redacted)', () => {
   beforeEach(() => setEnvironment());
 
+  /** The sweeper as it runs in a deployed task (NODE_ENV production), sweeping every `seconds`. */
+  function outsideTests(sweeper: OutreachRetentionSweeper, seconds: number): OutreachRetentionSweeper {
+    const state = sweeper as unknown as { environment: ReturnType<typeof getEnvironment> };
+    state.environment = { ...state.environment, NODE_ENV: 'production', OUTREACH_RETENTION_SWEEP_SECONDS: seconds };
+    return sweeper;
+  }
+
   it('calls 0116\'s identity.sweep_expired_outreach_registrations with a bounded batch as system:auth', async () => {
     const system = jest.fn(async () => ({ rows: [{ redacted: '3' }] }));
     const db = database({ system });
@@ -811,6 +895,39 @@ describe('OutreachRetentionSweeper (owner decision 3: 1 year, then redacted)', (
   it('starts no timer under test', () => {
     const sweeper = new OutreachRetentionSweeper({} as never);
     sweeper.onApplicationBootstrap();
+    expect((sweeper as unknown as { timer?: unknown }).timer).toBeUndefined();
+  });
+
+  it('sweeps once at boot, then every OUTREACH_RETENTION_SWEEP_SECONDS, and stops at shutdown', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const system = jest.fn(async () => ({ rows: [{ redacted: 0 }] }));
+      const sweeper = outsideTests(new OutreachRetentionSweeper(database({ system }) as unknown as DatabaseService), 3600);
+      const inFlight = () => (sweeper as unknown as { inFlight?: Promise<unknown> }).inFlight;
+      sweeper.onApplicationBootstrap();
+      // The boot sweep starts at once, before any interval has passed.
+      expect(inFlight()).toBeDefined();
+      await inFlight();
+      expect(system).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(3_599_000);
+      expect(system).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1_000);
+      await inFlight();
+      expect(system).toHaveBeenCalledTimes(2);
+      await sweeper.beforeApplicationShutdown();
+      await jest.advanceTimersByTimeAsync(7_200_000);
+      expect(system).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not sweep at boot when the sweep is switched off (0 seconds)', () => {
+    const system = jest.fn(async () => ({ rows: [{ redacted: 0 }] }));
+    const sweeper = outsideTests(new OutreachRetentionSweeper(database({ system }) as unknown as DatabaseService), 0);
+    sweeper.onApplicationBootstrap();
+    expect(system).not.toHaveBeenCalled();
     expect((sweeper as unknown as { timer?: unknown }).timer).toBeUndefined();
   });
 });

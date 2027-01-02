@@ -1,3 +1,4 @@
+import * as telemetry from '@hid/server-telemetry';
 import type { EventDispatcherConfig } from './config';
 import { EventDispatcher } from './dispatcher';
 import type { ClaimedEvent, DeliveryRepository, EventTransport } from './types';
@@ -59,6 +60,24 @@ describe('event dispatcher processing', () => {
     await dispatcher.processOnce();
     expect(repository.failed).not.toHaveBeenCalled();
     expect(stderr.mock.calls.flat().join(' ')).toContain('delivery_state_persistence_failed');
+  });
+
+  it('records a transport adapter failure as a retry and sends only a code defect to crash reporting', async () => {
+    const capture = jest.spyOn(telemetry, 'captureServerError').mockImplementation(() => undefined);
+    try {
+      const { repository, transport, dispatcher } = harness();
+      transport.publish.mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+      await dispatcher.processOnce();
+      expect(repository.failed).toHaveBeenCalledWith(event, 'test-transport',
+        expect.objectContaining({ code: 'TRANSPORT_ADAPTER_FAILURE' }), expect.any(Date));
+      expect(capture).not.toHaveBeenCalled();
+      const defect = new TypeError('cannot read properties of undefined');
+      transport.publish.mockRejectedValueOnce(defect);
+      await dispatcher.processOnce();
+      expect(capture.mock.calls).toEqual([[defect]]);
+    } finally {
+      capture.mockRestore();
+    }
   });
 
   it('terminally records unsupported event versions without invoking transport', async () => {

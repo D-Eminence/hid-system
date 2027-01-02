@@ -8,6 +8,8 @@ const EXPECTED: Record<SourceKind, EvidenceOrigin> = {
   investigation: 'health_worker', vital: 'health_worker', lab_result: 'health_worker',
   import: 'patient', import_version: 'patient', health_profile: 'patient',
   attachment: 'scanned_paper', document: 'scanned_paper', profile: 'health_id_profile',
+  // The chart's allergies (staff chat only): what health workers recorded, unless the row says they are the patient's words.
+  allergy: 'health_worker',
 };
 const source = (kind: SourceKind, originHint?: string | null) => evidence({ kind, id: '22222222-2222-4222-8222-222222222222',
   version: '1', title: `Synthetic ${kind}`, recordedAt: '2026-10-01T00:00:00.000Z', effectiveAt: null,
@@ -37,6 +39,7 @@ describe('Where a chat source came from', () => {
     expect(evidenceOrigin('document', 'provider-authored')).toBe('scanned_paper');
     expect(evidenceOrigin('attachment', 'provider-authored')).toBe('scanned_paper');
     expect(evidenceOrigin('prescription', 'scanned_paper')).toBe('health_worker');
+    expect(evidenceOrigin('allergy', 'patient')).toBe('patient');
   });
 
   it('labels each origin in plain words for the patient and for staff', () => {
@@ -87,7 +90,9 @@ describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUE
 describe('The staff evidence query keeps its own filters', () => {
   it('gives staff chat the same origin, with its own filters still applied', () => {
     expect(STAFF_EVIDENCE_QUERY).toContain('origin_hint,patient_id from sources');
-    expect(STAFF_EVIDENCE_QUERY).toContain('where patient_id=$1 and kind=any($4::text[]) and (kind');
+    // ID-8b (F8): the staff query reads the chart's record ids.
+    expect(STAFF_EVIDENCE_QUERY).toContain(
+      'where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and kind=any($4::text[]) and (kind');
     expect(STAFF_EVIDENCE_QUERY).toContain("e.id=d.encounter_id and e.patient_id=d.patient_id and e.facility_id=d.facility_id and e.status='completed'");
     expect(STAFF_EVIDENCE_QUERY).toContain('from ehr.vitals v join ehr.encounters e');
   });

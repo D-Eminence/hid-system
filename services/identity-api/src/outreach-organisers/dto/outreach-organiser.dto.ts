@@ -6,6 +6,8 @@ import { OUTREACH_ORGANISER_TERMS_VERSIONS } from '../outreach-organiser-crypto'
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : value;
 const trimLower = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value;
+const trimOrNone = ({ value }: { value: unknown }) => typeof value === 'string'
+  ? value.trim().replace(/\s+/g, ' ') || undefined : value;
 const compactUpper = ({ value }: { value: unknown }) => typeof value === 'string'
   ? value.replace(/\s+/g, '').toUpperCase() || undefined : value;
 
@@ -64,7 +66,7 @@ export class OutreachTermsDto {
 }
 
 export class ActivateOutreachOrganiserDto extends OutreachTermsDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
   password!: string;
 }
 
@@ -87,6 +89,13 @@ export class CreateOutreachInvitationDto {
   email!: string;
 }
 
+/** The organiser ends a volunteer's access (0179): a reason if they want to give one, one line of at most 300 characters. */
+export class RemoveOutreachTeamMemberDto {
+  @IsOptional() @Transform(trimOrNone) @IsString() @MaxLength(300)
+  @Matches(/^[^\x00-\x1f\x7f]*$/, { message: 'Write the reason in plain text' })
+  reason?: string;
+}
+
 /** The invitation link's id and token (0115 accepts by link only). */
 export class OutreachInvitationProofDto {
   @IsUUID('4')
@@ -97,7 +106,26 @@ export class OutreachInvitationProofDto {
 }
 
 export class AcceptOutreachInvitationDto extends OutreachInvitationProofDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
+  password!: string;
+
+  @IsIn(['outreach-invitation'])
+  turnstileAction!: 'outreach-invitation';
+
+  @IsOptional() @IsString() @MaxLength(2048)
+  turnstileToken?: string;
+}
+
+/**
+ * With a login that exists: its email and password, as POST /auth/login takes
+ * them (never the length asked of a new password), and the link.
+ */
+export class AcceptOutreachInvitationWithLoginDto extends OutreachInvitationProofDto {
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @IsEmail() @MaxLength(254)
+  email!: string;
+
+  @IsString() @MinLength(6) @MaxLength(256)
   password!: string;
 
   @IsIn(['outreach-invitation'])

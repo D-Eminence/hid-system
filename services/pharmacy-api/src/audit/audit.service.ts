@@ -26,4 +26,33 @@ export class AuditService {
       context.actor.facility?.organizationId ?? null, context.facilityId, resource.patientId ?? null, action,
       resource.resourceType, resource.resourceId, context.purposeOfUse, JSON.stringify(details), outcome]);
   }
+
+  /**
+   * As recordWithClient, for a refusal whose patientId is only the id that the
+   * request named, which may be no patient. audit.events refuses such a row
+   * (23503 on events_patient_id_fkey): the savepoint undoes only that insert,
+   * and the row is written again with no patientId and the id in
+   * details.requestedPatientId, so the request keeps its own 403 and its row
+   * (as lab-api's method of this name). Any other failure is thrown.
+   */
+  async recordRequestedPatientWithClient(client: PoolClient, context: DataAccessContext, action: string,
+    resource: PharmacyAuditResource & { patientId: string }, details: Readonly<Record<string, unknown>>,
+    outcome: 'denied'): Promise<void> {
+    await client.query('savepoint pharmacy_audit_requested_patient');
+    try {
+      await this.recordWithClient(client, context, action, resource, details, outcome);
+    } catch (error) {
+      if (!isUnknownPatient(error)) throw error;
+      await client.query('rollback to savepoint pharmacy_audit_requested_patient');
+      await this.recordWithClient(client, context, action, { ...resource, patientId: undefined },
+        { ...details, requestedPatientId: resource.patientId }, outcome);
+    }
+    await client.query('release savepoint pharmacy_audit_requested_patient');
+  }
+}
+
+/** audit.events refusing a row's patient_id as no patient (23503 on events_patient_id_fkey). */
+function isUnknownPatient(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23503'
+    && (error as { constraint?: unknown }).constraint === 'events_patient_id_fkey';
 }

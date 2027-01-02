@@ -10,6 +10,7 @@ import { contactChangedContent, emailChangeCodeContent, passwordResetCodeContent
 import { accountDeletionContent, type AccountDeletionNoticeKind } from '../providers/account-deletion-emails';
 import { patientShareInvitationContent, recordAccessAlertContent, shareReceivedContent, type ShareDuration,
   type ShareLevel } from '../providers/sharing-emails';
+import { DEMO_REQUEST_INBOX, demoRequestContent, type DemoRequestDetails } from '../providers/demo-request-email';
 import { SesEmailProvider } from '../providers/ses.provider';
 import { TermiiSmsProvider } from '../providers/termii.provider';
 import { appointmentReminderSmsText, appointmentUpdateEmailContent, type AppointmentNoticeKind }
@@ -268,6 +269,16 @@ export class NotificationService {
       idempotencyKey: input.idempotencyKey,
       content: accountDeletionContent({ kind: input.kind, ...(input.scheduledFor ? { scheduledFor: input.scheduledFor } : {}),
         supportEmail: this.environment.EMERGENCY_CONTACT_SUPPORT_EMAIL }),
+    }, rawPlan);
+  }
+
+  /** A request from the public website, to the Health ID team's own inbox: never to an address a caller names. */
+  deliverDemoRequest(input: DemoRequestDetails & { receivedAt: Date; idempotencyKey: string },
+    rawPlan?: unknown): Promise<DeliveryResult> {
+    const { idempotencyKey, ...details } = input;
+    return this.deliver({
+      channel: 'email', recipient: DEMO_REQUEST_INBOX, code: '', purpose: 'DEMO_REQUEST', idempotencyKey,
+      content: demoRequestContent({ ...details, deployment: this.environment.HID_DEPLOYMENT_ENV }),
     }, rawPlan);
   }
 

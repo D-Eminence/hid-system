@@ -11,6 +11,11 @@ export interface IdentityFacilityAssignment {
   roles: readonly string[];
   permissions: readonly string[];
   isPrimary: boolean;
+  /**
+   * CHW-1: the role codes of the membership's active grants, present only
+   * when they hold a role that `roles` (the two role columns) does not.
+   */
+  grantedRoles?: readonly string[];
 }
 
 export interface IdentityActorContext {
@@ -101,12 +106,13 @@ export interface IdentityOutreachHealthIdConfirm {
 
 /**
  * POST identity/outreach/health-id/create-unclaimed's answer (0120): a Health
- * ID with no account, and its one-time claim code (only in this answer).
+ * ID with no account, and its one-time claim code (only in this answer). For a
+ * person under 18 there is no claim code: both are null (0181).
  */
 export interface IdentityOutreachHealthIdCreateUnclaimed {
   healthId: string;
-  claimCode: string;
-  claimExpiresAt: string;
+  claimCode: string | null;
+  claimExpiresAt: string | null;
 }
 
 /** How long outreachHealthIdCreateUnclaimed waits for Identity (0120); still never retried. */
@@ -298,11 +304,13 @@ export class IdentityApiClient {
       OUTREACH_HEALTH_ID_CREATE_UNCLAIMED_TIMEOUT_MS);
     const value = payload as Partial<IdentityOutreachHealthIdCreateUnclaimed> | null;
     if (!value || typeof value.healthId !== 'string' || !/^HID-[A-HJ-NP-Z2-9]{6,32}$/.test(value.healthId)
-        || typeof value.claimCode !== 'string' || !/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(value.claimCode)
-        || typeof value.claimExpiresAt !== 'string') {
+        // A claim code and its end, or neither (a person under 18; 0181).
+        || !(value.claimCode === null && value.claimExpiresAt === null
+          || typeof value.claimCode === 'string' && /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(value.claimCode)
+            && typeof value.claimExpiresAt === 'string')) {
       throw new IdentityApiProblem(502, null);
     }
-    return { healthId: value.healthId, claimCode: value.claimCode, claimExpiresAt: value.claimExpiresAt };
+    return { healthId: value.healthId, claimCode: value.claimCode ?? null, claimExpiresAt: value.claimExpiresAt ?? null };
   }
 
   async authorizeDocumentScanner(

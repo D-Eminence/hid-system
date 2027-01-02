@@ -18,13 +18,22 @@ function setup() {
  const authorizeSelf=jest.fn().mockResolvedValue(auth),audit=jest.fn();
  const snapshot=jest.fn(async()=>({records,coverage:{unavailable:[]}}));
  const history=new PatientChatHistoryService({withPatientTransaction:transaction} as never,{authorizeSelf} as never,{recordWithClient:audit} as never,{snapshot} as never);
- return {history,query,rows,authorizeSelf,audit,transaction,setRecords:(r:typeof records)=>{records=r;}};
+ return {history,query,rows,snapshot,authorizeSelf,audit,transaction,setRecords:(r:typeof records)=>{records=r;}};
 }
 describe('Source-aware patient chat history',()=>{
  it('restores typed prescription evidence after a fresh login and hides private bindings/hashes',async()=>{
   const s=setup();await s.history.save(request,'generation-a','Which medicine?',reply);
   const read=await s.history.read(request);expect(read.exchanges).toHaveLength(1);expect(JSON.stringify(read)).not.toContain('hash');
   expect((await s.history.context(request,'generation-a')).bindings).toEqual([binding(prescription)]);
+ });
+ it('saves an answer whatever the model wrote in it, with the sign for an unreadable character',async()=>{
+  const s=setup();await s.history.save(request,'generation-a','Which medicine?',{...reply,answer:'Medicine\0 \ud83d [1].'});
+  expect(s.rows[0]!.reply).toMatchObject({answer:'Medicine\ufffd \ufffd [1].'});
+ });
+ it('writes nothing when the time of the question runs out while the save reads the record again',async()=>{
+  const s=setup(),stop=new AbortController();s.snapshot.mockImplementationOnce(async()=>{stop.abort();return {records:[note,prescription],coverage:{unavailable:[]}};});
+  await expect(s.history.save(request,'generation-a','Question',reply,[],stop.signal)).rejects.toMatchObject({name:'AbortError'});
+  expect(s.snapshot).toHaveBeenCalledWith(request,stop.signal,expect.anything());expect(s.rows).toHaveLength(0);
  });
  it('rejects cleared generations before storing a reply',async()=>{
   const s=setup();await expect(s.history.save(request,'cleared','Question',reply)).rejects.toThrow('conversation was cleared');expect(s.rows).toHaveLength(0);

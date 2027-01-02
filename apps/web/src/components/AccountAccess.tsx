@@ -102,7 +102,7 @@ export function AccountAccess({ patient }: { patient: boolean }) {
     else if (step === 'verify') verifyRecoveryCode(code)
     else void run(async () => {
       if (!challenge || !verification) throw new Error('Verify a recovery code first.')
-      if (password.length < 12 || password.length > 256 || password !== confirmation) throw new Error('Use matching passwords of 12–256 characters.')
+      if (password.length < 8 || password.length > 256 || password !== confirmation) throw new Error('Use matching passwords of 8–256 characters.')
       const result = await identityClient.auth.completeRecoveryOtp({ challengeId: challenge.challengeId, purpose, verificationToken: verification, newPassword: password })
       if (result.error) throw result.error
       if (!result.data?.completed) throw new Error('Password recovery did not complete.')
@@ -117,8 +117,8 @@ export function AccountAccess({ patient }: { patient: boolean }) {
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
     <form onSubmit={submit} style={{ display: 'grid', gap: 16 }}>
       {(step === 'login' || step === 'start') && <label>{patient ? 'Email or Health ID' : step === 'login' ? 'Email' : 'Email or HID'}<input required type={step === 'login' && !patient ? 'email' : 'text'} autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} style={{ display: 'block', width: '100%' }} /></label>}
-      {(step === 'login' || step === 'complete') && <PasswordField id={`account-${patient ? 'patient' : 'staff'}-password`} label="Password" value={password} onChange={setPassword} minLength={step === 'complete' ? 12 : undefined} autoComplete={step === 'login' ? 'current-password' : 'new-password'} />}
-      {step === 'complete' && <PasswordField id={`account-${patient ? 'patient' : 'staff'}-confirm-password`} label="Confirm password" value={confirmation} onChange={setConfirmation} minLength={12} autoComplete="new-password" />}
+      {(step === 'login' || step === 'complete') && <PasswordField id={`account-${patient ? 'patient' : 'staff'}-password`} label="Password" value={password} onChange={setPassword} minLength={step === 'complete' ? 8 : undefined} autoComplete={step === 'login' ? 'current-password' : 'new-password'} />}
+      {step === 'complete' && <PasswordField id={`account-${patient ? 'patient' : 'staff'}-confirm-password`} label="Confirm password" value={confirmation} onChange={setConfirmation} minLength={8} autoComplete="new-password" />}
       {step === 'verify' && <><div role="group" aria-label="Six-digit verification code"><OtpInputs value={code} onChange={setCode} onComplete={verifyRecoveryCode} /></div>
         <p>{challenge && now < challenge.expiresAt ? `Code expires in ${Math.ceil((challenge.expiresAt - now) / 1000)} seconds.` : 'Code expired. Request another code.'}</p></>}
       <TurnstileWidget action={step === 'login' ? patient ? 'patient-login' : 'staff-login' : patient ? 'patient-reset-start' : 'staff-reset'} onTokenChange={captcha.onTokenChange} resetKey={captcha.captchaResetKey} visible={captcha.captchaVisible || (patient && step === 'login')} message={captcha.captchaNotice?.message} messageTone={captcha.captchaNotice?.tone} />

@@ -60,6 +60,7 @@ function requestError(cause: unknown, fallback: string) {
   if ((status === 401 || status === 404) && (code === 'GOOGLE_ONBOARDING_EXPIRED'
     || code === 'GOOGLE_ONBOARDING_NOT_FOUND')) return 'Google confirmation expired. Continue with Google again to finish this enrollment.'
   if (status === 409 && code === 'IDEMPOTENCY_KEY_REUSED') return 'A previous enrollment retry key expired. Complete the security check and try again.'
+  if (status === 400 && code === 'PASSWORD_TOO_COMMON') return 'This password is too easy to guess. Choose another one.'
   if (status === 409) return 'This enrollment changed. Refresh the page and try again.'
   if (status === 429) return 'Too many attempts. Wait a while before trying again.'
   if (status === 503) return 'Verification is temporarily unavailable. Your Health ID has not been activated. Try again later.'
@@ -367,9 +368,9 @@ export default function PatientEnrollment() {
       {screen === 'password' && <form className="patient-enrollment-section" onSubmit={submitPassword}>
         <h2>Set your password</h2>
         <p>{accountContactLabel} verified. Set a password to activate your Health ID.</p>
-        <PasswordField id="enrollment-password" label="Password" autoComplete="new-password" minLength={12} value={password} onChange={setPassword} />
-        <PasswordField id="enrollment-confirm-password" label="Confirm password" autoComplete="new-password" minLength={12} value={confirmation} onChange={setConfirmation} />
-        <p className="patient-enrollment-help">Use at least 12 characters. Your identity, contact, and password must all be complete before activation.</p>
+        <PasswordField id="enrollment-password" label="Password" autoComplete="new-password" minLength={8} value={password} onChange={setPassword} />
+        <PasswordField id="enrollment-confirm-password" label="Confirm password" autoComplete="new-password" minLength={8} value={confirmation} onChange={setConfirmation} />
+        <p className="patient-enrollment-help">Use at least 8 characters. Your identity, contact, and password must all be complete before activation.</p>
         <button type="submit" disabled={busy || (googleRequired && !googlePending)}>{busy ? 'Activating…' : 'Activate Health ID'}</button>
       </form>}
 

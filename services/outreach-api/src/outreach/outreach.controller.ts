@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { RequirePermissions } from '../common/decorators';
 import { requireIdempotencyKey } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import { requireRequestContext, type HidRequest } from '../common/request-context';
+import { CorrectRegistrationAgeDto } from './dto/correct-registration-age.dto';
 import { CreateRegistrationCaseDto } from './dto/create-registration-case.dto';
 import { CreateCampaignDto } from './dto/create-campaign.dto';
 import { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto';
@@ -121,6 +122,18 @@ export class OutreachController {
   }
 
   /**
+   * Corrects a registration's age (0180). Idempotency-Key required. Answers the registration as create does; the same
+   * age as the saved one is 200 with nothing written.
+   */
+  @Patch(':caseId/age')
+  @RequirePermissions('outreach.registration.write')
+  correctAge(@Param('caseId', new ParseUUIDPipe()) caseId: string, @Body() input: CorrectRegistrationAgeDto,
+    @Req() request: HidRequest) {
+    const idempotencyKey = requireIdempotencyKey(request.header('idempotency-key'));
+    return this.outreach.correctAge(caseId, input, idempotencyKey, requireRequestContext(request));
+  }
+
+  /**
    * A registration's screening (0118): { screening: null, offers } or { screening, offers } with ETag "<version>".
    * offers.fields lists the 0170 checks this API saves; offers.sensitiveTests the sensitive tests on at the
    * session facility when the caller may read them (0171), else [].
@@ -183,7 +196,9 @@ export class OutreachController {
    * one-time claim code (201 { healthId, claimCode, claimExpiresAt,
    * registration }). Body {}. The claim code is answered once: a retry, with
    * the same Idempotency-Key or not, answers 409 OUTREACH_HEALTH_ID_ALREADY_CREATED
-   * with healthId only.
+   * with healthId only. For a person under 18 there is no claim code: both are
+   * null (0181), and 422 OUTREACH_GUARDIAN_REQUIRED without a parent's or
+   * guardian's name.
    */
   @Post(':caseId/health-id/create-unverified')
   @HttpCode(201)

@@ -75,6 +75,20 @@ describe('EHR DatabaseService staff session (0133 D13 and D14, owner\'s Q120 B a
     expect(connections.map(switchValue)).toEqual(['0133', '0133', '0133', '0133']);
   });
 
+  it('opens the transaction at the level it is asked for, before the statement that sets the staff context', async () => {
+    // PostgreSQL takes the level only before the transaction's first query. Without it the transaction would have
+    // the default level, and no other unit test would notice.
+    const { database, connections } = service();
+    await database.withTransaction(context, async () => 'chart', { isolationLevel: 'REPEATABLE READ' });
+    await database.withTransaction(context, async () => 'read', { isolationLevel: 'REPEATABLE READ', readOnly: true });
+    await database.withTransaction(context, async () => 'done');
+    const opening = (calls: Call[]) => calls.slice(0, calls.findIndex((call) => call.sql.includes('set_config'))).map((call) => call.sql);
+    expect(connections.map(opening)).toEqual([
+      ['BEGIN', 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'],
+      ['BEGIN', 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ', 'SET TRANSACTION READ ONLY'],
+      ['BEGIN', 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED']]);
+  });
+
   it('sets app.vitals_status to 0142 in every withTransaction staff transaction (0142 D2: this image reads withdrawn readings)', async () => {
     const { database, connections } = service();
     await database.withTransaction(context, async () => 'done');

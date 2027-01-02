@@ -28,7 +28,22 @@
 --      allergies (every facility's) and the patient's own text, through
 --      the same read policies as direct care; without the grant nothing;
 --      the grant writes nothing (no allergy, no marking, no acknowledgement)
---      and reads no acknowledgement; E under direct care reads nothing.
+--      and reads no acknowledgement; E under direct care reads nothing;
+--   8. the patient's own allergies, with the exact read ehr-api sends
+--      (allergy-reader.ts, PATIENT_OWN_ALLERGIES_SQL; allergies.service.spec.ts
+--      fails if the two ever differ): until the patient's first save, what
+--      their old Health ID kept (0062), text or list, whole; from then on
+--      only what they saved, also with no allergies in it; another patient's
+--      never; nothing without access; an error, never nothing, when the old
+--      table can't be read. (The first save at the same moment as a read:
+--      verify-patient-merge-runtime.mjs, over the services themselves.)
+--   9. the staff record chat's read, with the exact statement ehr-api sends
+--      (allergy-reader.ts, CHAT_ALLERGIES_SQL; the same spec holds the two
+--      together): every facility's active allergies, the most serious first
+--      and then the newest, with how many there are; one entered in error
+--      never; 200 at most, and the count still says how many; nothing
+--      without access, for another purpose or of another patient. (A record
+--      linked by a merge: patient-merge-link.integration.sql, 6e.)
 begin;
 
 create function pg_temp.as_staff(subject text, membership text, facility text, purpose text, correlation text)
@@ -45,7 +60,45 @@ begin
 exception when others then
   return sqlstate || ' ' || sqlerrm;
 end $$;
-grant execute on function pg_temp.as_staff(text, text, text, text, text), pg_temp.sqlstate_of(text) to public;
+-- The patient's own allergies, exactly as ehr-api reads them. A plain SQL function (not SECURITY DEFINER), so it
+-- runs as the caller: hid_ehr_api_runtime under forced row-level security.
+create function pg_temp.patient_own_allergies(uuid)
+returns table (own_allergies text, own_updated_at timestamptz, own_old_health_id boolean, own_readable boolean)
+language sql as $$
+  select own.allergies, own.updated_at, own.old_health_id,
+      ehr.imported_record_read_context($1) as readable
+    from (select 1) one left join (
+      select allergies, updated_at, false as old_health_id
+        from ehr.patient_reported_health_profiles where patient_id = $1
+      union all
+      select case jsonb_typeof(clinical_payload -> 'allergies')
+          when 'array' then (select string_agg(item.value, ', ' order by item.place)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
+          else clinical_payload ->> 'allergies' end, source_updated_at, true
+        from ehr.imported_patient_health_profiles where patient_id = $1
+         and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)
+    ) own on true
+$$;
+-- What that read answers: 'old: text', 'saved: text', 'nothing kept' (readable, neither text) or 'not readable'.
+create function pg_temp.own_words(patient uuid) returns text language sql as $$
+  select coalesce(string_agg(case when own_readable is not true then 'not readable'
+        when own_old_health_id is null then 'nothing kept' when own_old_health_id then 'old: ' else 'saved: ' end
+    || case when own_old_health_id is null then '' else coalesce(own_allergies, '(none)') end, ' + '), 'no row')
+    from pg_temp.patient_own_allergies(patient);
+$$;
+-- The staff record chat's read of the allergies saved in the chart, exactly as ehr-api sends it, as its caller.
+create function pg_temp.chat_allergies(uuid)
+returns table (chat_id uuid, chat_patient_id uuid, chat_substance text, chat_reaction text, chat_severity text,
+  chat_facility_id uuid, chat_created_at timestamptz, chat_row_version text, chat_total integer)
+language sql as $$
+  select id, patient_id, substance, reaction, severity, facility_id, created_at,
+       row_version::text as row_version, (count(*) over ())::int as total
+       from ehr.recorded_allergies where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and status = 'active'
+      order by array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
+      limit 200
+$$;
+grant execute on function pg_temp.as_staff(text, text, text, text, text), pg_temp.sqlstate_of(text),
+  pg_temp.patient_own_allergies(uuid), pg_temp.own_words(uuid), pg_temp.chat_allergies(uuid) to public;
 
 -- 1. Privileges.
 do $$
@@ -512,6 +565,228 @@ begin
   if exists (select 1 from ehr.recorded_allergies) or exists (select 1 from ehr.patient_reported_health_profiles) then
     raise exception '7f: the break-glass grant was used for direct care';
   end if;
+end $$;
+reset role;
+
+-- 8. The patient's own allergies. O had an old Health ID (0062) and has saved nothing here yet; the doctor has direct
+-- care for O at F1 and E a break-glass grant at F2. P, who saved 'sulfa drugs' in 7, has old details too, and so has
+-- Q, to whom nobody here has access.
+insert into auth.accounts (id, subject, email, display_name, status, source_system) values
+  ('a124a000-0000-4000-8000-000000000006', 'synthetic:a124:o', 'a124-o@example.invalid', 'Pemi Oldrecord', 'active', 'hid');
+insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, source_system) values
+  ('a124b000-0000-4000-8000-000000000003', 'a124a000-0000-4000-8000-000000000006', 'HID-ALRPRV', 'Pemi', 'Oldrecord',
+   'Pemi Oldrecord', 'active', 'hid');
+insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope,
+  purpose_of_use, status, reason, starts_at, expires_at, break_glass, correlation_id, source_system) values
+  ('a124c000-0000-4000-8000-000000000006', 'a124b000-0000-4000-8000-000000000003', 'a124e000-0000-4000-8000-000000000001',
+   'a124a000-0000-4000-8000-000000000001', 'a124f000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000002',
+   'write_records', 'direct-care', 'active', 'Allergy test grant', clock_timestamp() - interval '1 minute',
+   clock_timestamp() + interval '1 hour', false, 'a124-grant-0006', 'hid'),
+  ('a124c000-0000-4000-8000-000000000007', 'a124b000-0000-4000-8000-000000000003', 'a124e000-0000-4000-8000-000000000003',
+   'a124a000-0000-4000-8000-000000000005', 'a124f000-0000-4000-8000-000000000005', 'a124d000-0000-4000-8000-000000000003',
+   'break_glass', 'emergency', 'active', 'Unconscious on arrival; allergy test', clock_timestamp() - interval '1 minute',
+   clock_timestamp() + interval '1 hour', true, 'a124-grant-0007', 'hid');
+insert into migration.runs (id, source_system, source_snapshot, mode, status, started_by, completed_at) values
+  ('a1247000-0000-4000-8000-000000000001', 'allergy-test', 'allergy-suite-snapshot', 'cutover', 'completed',
+   'allergy-suite', clock_timestamp());
+insert into ehr.imported_patient_health_profiles (patient_id, source_run_id, clinical_payload, source_sha256,
+  source_updated_at) values
+  ('a124b000-0000-4000-8000-000000000001', 'a1247000-0000-4000-8000-000000000001', '{"allergies": "Old P text"}',
+   repeat('1', 64), '2025-03-02 10:00:00+00'),
+  ('a124b000-0000-4000-8000-000000000002', 'a1247000-0000-4000-8000-000000000001', '{"allergies": "Old Q text"}',
+   repeat('2', 64), '2025-03-02 10:00:00+00'),
+  ('a124b000-0000-4000-8000-000000000003', 'a1247000-0000-4000-8000-000000000001',
+   '{"allergies": "Groundnuts (lips swell); Septrin", "blood_group": "O+"}', repeat('3', 64), '2025-03-02 10:00:00+00');
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0001');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  if answer <> 'old: Groundnuts (lips swell); Septrin' then
+    raise exception '8a: before the first save the old text is not read whole: %', answer;
+  end if;
+  if (select own_updated_at from pg_temp.patient_own_allergies('a124b000-0000-4000-8000-000000000003'))
+       is distinct from '2025-03-02 10:00:00+00'::timestamptz then
+    raise exception '8a: the old text does not carry its own date';
+  end if;
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000001');
+  if answer <> 'saved: sulfa drugs' then raise exception '8b: a saved answer is not read alone: %', answer; end if;
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000002');
+  if answer <> 'not readable' then raise exception '8c: a patient without access is not said to be unreadable: %', answer; end if;
+  perform pg_temp.as_staff('staff:a124-er', 'a124f000-0000-4000-8000-000000000005',
+    'a124d000-0000-4000-8000-000000000003', 'emergency', 'a124-own-0002');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  if answer <> 'old: Groundnuts (lips swell); Septrin' then
+    raise exception '8d: the break-glass read does not see the old text: %', answer;
+  end if;
+  perform pg_temp.as_staff('staff:a124-er', 'a124f000-0000-4000-8000-000000000005',
+    'a124d000-0000-4000-8000-000000000003', 'direct-care', 'a124-own-0003');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  if answer <> 'not readable' then raise exception '8e: the break-glass grant was used for direct care: %', answer; end if;
+end $$;
+reset role;
+
+-- 8i. The patient ends the doctor's access while a request is on its way: said to be unreadable, not "nothing kept".
+-- 8j. A patient with access and neither text: nothing kept.
+savepoint access_ended;
+update identity.consent_grants set status = 'revoked', revoked_at = clock_timestamp()
+ where id = 'a124c000-0000-4000-8000-000000000006';
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0007');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  if answer <> 'not readable' then raise exception '8i: after the access ended: %', answer; end if;
+end $$;
+reset role;
+rollback to savepoint access_ended;
+savepoint nothing_kept;
+set local session_replication_role = replica;
+delete from ehr.imported_patient_health_profiles where patient_id = 'a124b000-0000-4000-8000-000000000003';
+set local session_replication_role = origin;
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0008');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  if answer <> 'nothing kept' then raise exception '8j: with neither text: %', answer; end if;
+end $$;
+reset role;
+rollback to savepoint nothing_kept;
+
+-- 8f. The old table can't be read (its privilege, which comes with the group role, taken away): an error, never
+-- "nothing kept".
+savepoint unreadable;
+revoke select on ehr.imported_patient_health_profiles from hid_ehr_runtime, hid_ehr_api_runtime;
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0004');
+  answer := pg_temp.sqlstate_of($q$select * from pg_temp.patient_own_allergies('a124b000-0000-4000-8000-000000000003')$q$);
+  if answer not like '42501%' then raise exception '8f: an old table that can''t be read answers %', answer; end if;
+end $$;
+reset role;
+rollback to savepoint unreadable;
+
+-- 8g. The other forms an old answer may have: a list as its items in order; null, or no such field, no text; anything
+-- else as it is written. The rows are changed with the table's own trigger off (an imported row never changes).
+create function pg_temp.old_form(payload jsonb) returns text language plpgsql as $$
+declare answer text;
+begin
+  set local session_replication_role = replica;
+  update ehr.imported_patient_health_profiles set clinical_payload = payload
+   where patient_id = 'a124b000-0000-4000-8000-000000000003';
+  set local session_replication_role = origin;
+  set local role hid_ehr_api_runtime;
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0005');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  reset role;
+  return answer;
+end $$;
+do $$
+declare answer text;
+begin
+  answer := concat_ws(' | ', pg_temp.old_form('{"allergies": ["Septrin", null, "Groundnuts"]}'),
+    pg_temp.old_form('{"allergies": []}'), pg_temp.old_form('{"allergies": null}'), pg_temp.old_form('{}'),
+    pg_temp.old_form('{"allergies": {"drug": "Septrin"}}'), pg_temp.old_form('{"allergies": "Septrin"}'));
+  if answer <> 'old: Septrin, Groundnuts | old: (none) | old: (none) | old: (none) | old: {"drug": "Septrin"} | old: Septrin' then
+    raise exception '8g: %', answer;
+  end if;
+end $$;
+
+-- 8h. The first save, with no allergies in it: the patient's own answer, and the old text is no longer read.
+insert into ehr.patient_reported_health_profiles (patient_id, blood_group, updated_by_account_id)
+values ('a124b000-0000-4000-8000-000000000003', 'O+', 'a124a000-0000-4000-8000-000000000006');
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0006');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  if answer <> 'saved: (none)' then raise exception '8h: after the first save: %', answer; end if;
+end $$;
+reset role;
+
+-- 9. The staff record chat's read. Patient P starts anew here with allergies of every seriousness from both facilities, one
+-- of them entered in error, and Q has one; the rows are written with the table's own triggers off, to give them their dates.
+set local session_replication_role = replica;
+delete from ehr.recorded_allergies where patient_id in ('a124b000-0000-4000-8000-000000000001', 'a124b000-0000-4000-8000-000000000002');
+insert into ehr.recorded_allergies (patient_id, facility_id, created_by, created_by_membership_id, substance, reaction,
+  severity, created_at, status, entered_in_error_by, entered_in_error_at, entered_in_error_reason)
+select row.patient::uuid, row.facility::uuid, 'a124a000-0000-4000-8000-000000000001', row.membership::uuid, row.substance, row.reaction,
+       row.severity, row.created_at::timestamptz, row.status,
+       case row.status when 'active' then null else 'a124a000-0000-4000-8000-000000000001'::uuid end,
+       case row.status when 'active' then null else clock_timestamp() end,
+       case row.status when 'active' then null else 'Wrong patient' end
+  from (values
+    ('a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000002', 'a124f000-0000-4000-8000-000000000001', 'Dust', null, 'mild', '2026-11-05 09:00+00', 'active'),
+    ('a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000002', 'a124f000-0000-4000-8000-000000000001', 'Penicillin', 'Throat closed', 'severe', '2026-11-01 09:00+00', 'active'),
+    ('a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000003', 'a124f000-0000-4000-8000-000000000002', 'Latex', null, 'severe', '2026-11-03 09:00+00', 'active'),
+    ('a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000003', 'a124f000-0000-4000-8000-000000000002', 'Eggs', null, 'moderate', '2026-11-06 09:00+00', 'active'),
+    ('a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000002', 'a124f000-0000-4000-8000-000000000001', 'Iodine', null, 'unknown', '2026-10-01 09:00+00', 'active'),
+    ('a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000002', 'a124f000-0000-4000-8000-000000000001', 'Aspirin', null, 'severe', '2026-11-07 09:00+00', 'entered_in_error'),
+    ('a124b000-0000-4000-8000-000000000002', 'a124d000-0000-4000-8000-000000000002', 'a124f000-0000-4000-8000-000000000001', 'Quinine', null, 'severe', '2026-11-07 09:00+00', 'active')
+  ) as row(patient, facility, membership, substance, reaction, severity, created_at, status);
+set local session_replication_role = origin;
+create function pg_temp.chat_list(patient uuid) returns text language sql as $$
+  select coalesce(string_agg(format('%s %s %s', chat_substance, chat_severity, right(chat_facility_id::text, 1)), ', ' order by place)
+    || ' of ' || max(chat_total), 'none')
+    from (select *, row_number() over () as place from pg_temp.chat_allergies(patient)) listed;
+$$;
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-chat-0001');
+  answer := pg_temp.chat_list('a124b000-0000-4000-8000-000000000001');
+  if answer <> 'Latex severe 3, Penicillin severe 2, Iodine unknown 2, Eggs moderate 3, Dust mild 2 of 5' then
+    raise exception '9a: the chart''s allergies, the most serious first, then the newest: %', answer;
+  end if;
+  if (select chat_reaction || ' ' || chat_row_version || ' ' || (chat_created_at at time zone 'UTC')::date
+        from pg_temp.chat_allergies('a124b000-0000-4000-8000-000000000001') where chat_substance = 'Penicillin')
+       is distinct from 'Throat closed 1 2026-11-01' then
+    raise exception '9a: an allergy does not come with its reaction, version and date';
+  end if;
+  answer := pg_temp.chat_list('a124b000-0000-4000-8000-000000000002');
+  if answer <> 'none' then raise exception '9b: a patient without access: %', answer; end if;
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'healthcare-operations', 'a124-chat-0002');
+  answer := pg_temp.chat_list('a124b000-0000-4000-8000-000000000001');
+  if answer <> 'none' then raise exception '9c: for another purpose: %', answer; end if;
+  perform pg_temp.as_staff('staff:a124-nurse', 'a124f000-0000-4000-8000-000000000004',
+    'a124d000-0000-4000-8000-000000000003', 'direct-care', 'a124-chat-0003');
+  answer := pg_temp.chat_list('a124b000-0000-4000-8000-000000000001');
+  if answer not like 'Latex severe 3, % of 5' then raise exception '9d: a nurse with read access at the other facility: %', answer; end if;
+end $$;
+reset role;
+-- 9e. More than the read takes: 200 come, the severe ones among them though they are the oldest, and the count says 206.
+set local session_replication_role = replica;
+insert into ehr.recorded_allergies (patient_id, facility_id, created_by, created_by_membership_id, substance, severity, created_at)
+select 'a124b000-0000-4000-8000-000000000001', 'a124d000-0000-4000-8000-000000000002', 'a124a000-0000-4000-8000-000000000001',
+       'a124f000-0000-4000-8000-000000000001', 'Mild ' || n, 'mild', timestamptz '2026-11-10 09:00+00' + n * interval '1 minute'
+  from generate_series(1, 201) n;
+set local session_replication_role = origin;
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text;
+begin
+  perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
+    'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-chat-0004');
+  select count(*) || ' ' || min(chat_total) || ' ' || max(chat_total) || ' ' || count(*) filter (where chat_severity <> 'mild') || ' '
+      || bool_or(chat_substance = 'Mild 201') || ' ' || bool_or(chat_substance = 'Dust')
+    into answer from pg_temp.chat_allergies('a124b000-0000-4000-8000-000000000001');
+  if answer <> '200 206 206 4 true false' then raise exception '9e: a list longer than the read: %', answer; end if;
 end $$;
 reset role;
 

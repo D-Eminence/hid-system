@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { getEnvironment } from '../../config/environment';
-import { originLabel,type RecordIntent,type Coverage,type OriginAudience } from './patient-evidence.types';
+import { MERGED_RECORD_LABEL,originLabel,type RecordIntent,type Coverage,type OriginAudience } from './patient-evidence.types';
 import { labComparisons,type TemporalOrder } from './patient-evidence.selection';
 import { pendingDocumentsNote,removeDashes } from './chat-format';
 import type { Evidence } from './patient-evidence.types';
 import type { ChatAudience } from './chat-access';
 import { PATIENT_ANSWER_LIMIT } from './patient-chat-safety';
+import { STAFF_ANSWER_LIMIT } from './staff-chat-allergies';
 
 export interface ConversationExchange { question: string; answer: string }
 export type ChatPlan = { intent: 'conversation'; answer: string } | { intent: 'records'; query: string; recordIntent?:RecordIntent };
@@ -39,7 +40,9 @@ const PATIENT_RULES = '\nYou are speaking with the patient about their own recor
   + 'and do not explain what a diagnosis implies for their health. Report what is recorded and leave its meaning to their doctor. '
   + 'Do not write a "talk to your doctor" line yourself; Health ID adds it. '
   + 'A lab result with correctionPending has no value: never give or guess one; say only that the lab is correcting it.';
-/** What the staff rules ask for, below the 4000-character staff answer limit, so citations and a long word still fit. */
+/** A generated answer stays below this, so the server's own lines still fit the 4000-character save limit. */
+const ANSWER_LIMIT: Record<ChatAudience, number> = { patient: PATIENT_ANSWER_LIMIT, staff: STAFF_ANSWER_LIMIT };
+/** What the staff rules ask for, below the staff answer limit, so citations and a long word still fit. */
 const STAFF_ANSWER_TARGET = 3000;
 /**
  * Limits for each Claude call. Staff questions ("summarise this patient's history") need longer answers
@@ -65,8 +68,16 @@ export class ClaudeCallError extends Error {
 const STAFF_RULES = '\nThis conversation is about one patient only, the patient whose record is open. '
   + 'Clinicians, relatives and other people named in this patient\'s own record are part of it: answer from the record as usual. '
   + 'Only a question about a different patient (another patient\'s Health ID or record) gets the reply that you can only answer about this patient. '
+  + 'The first sources, of kind "allergy", are the allergies saved in the chart: the list health workers recorded, which may be empty, and, when there are any, the patient\'s own words or those of an old Health ID. They come first whatever their date. '
+  + 'In a summary, and whenever the question is about allergies, a reaction, a medicine, a vaccine, a treatment, an operation or what to be careful about, name every allergy in those sources, written as it is recorded, with its reaction and how severe it is, the most severe first, and cite them; of more than 20, name the 20 most severe and say how many more there are. '
+  + 'When the patient\'s own words and the recorded list do not agree, for example "no allergies" beside a recorded penicillin allergy, give both and say that they do not agree: never decide which one is right. '
+  + 'For those questions also: when leftOut is more than 0, or cut is true, say that there are more allergies in the chart than you were given; '
+  + 'when the list is empty, say that the allergy list in the chart is empty, and still give the patient\'s own words when there are any. For every question: never say or imply that the patient has no allergies. '
+  + 'Notes, documents and an old profile may also name an allergy or a reaction: report it with its date and source. If a record itself says "no known allergies" or "NKDA", give it as what that record said on that date, never as true today. '
+  + 'Never say or imply that a medicine, vaccine or treatment is safe for the patient or can be given: if you are asked, say what the record shows, the allergies first, and that the clinician decides. '
+  + 'Health ID writes the allergies in the chart under every answer from the record: do not write such a line yourself. '
   + `Keep the whole answer under ${STAFF_ANSWER_TARGET} characters, however long the record is: give the most recent and most relevant `
-  + 'entries first, group similar entries instead of listing each one, and say that the rest can be read in the record.';
+  + 'entries first, group similar entries instead of listing each one (never the allergies), and say that the rest can be read in the record.';
 const rules = (audience: ChatAudience) => audience === 'patient' ? PATIENT_RULES : STAFF_RULES;
 /**
  * How every answer reads, for the patient and for staff: a short bold direct answer first, then short
@@ -115,13 +126,14 @@ export class ClaudeAiService {
       + 'For a condition timeline, query must contain the condition name resolved from conversation, without generic filler. For conversation use recordIntent=search. '
       + 'For the first, earliest, latest or most recent diagnosis or condition without a named condition, use recordIntent=condition with query "diagnosis". '
       + 'Do not assume records exist. Even a request about unavailable records still uses intent=records.'
-      + (audience === 'patient' ? ' A question about what an earlier result or diagnosis means uses intent=records, never conversation.' : '')
+      + (audience === 'patient' ? ' A question about what an earlier result or diagnosis means uses intent=records, never conversation.'
+        : ' A question about allergies, or whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.')
       + rules(audience) + CONVERSATION_FORMAT,
     this.messages(question, history), signal, audience, jsonPlanSchema);
     const result = parseOutput(planSchema, text);
     const said = removeDashes(result.answer.trim());
     if (result.intent === 'conversation' && said && !result.query.trim()
-      && !/\[\d+\]/.test(said) && (audience !== 'patient' || said.length <= PATIENT_ANSWER_LIMIT)) return { intent: 'conversation', answer: said };
+      && !/\[\d+\]/.test(said) && said.length <= ANSWER_LIMIT[audience]) return { intent: 'conversation', answer: said };
     if (result.intent === 'records' && result.query.trim() && !result.answer.trim()) {
       return { intent: 'records', query: result.query.trim(),...(result.recordIntent?{recordIntent:result.recordIntent}:{}) };
     }
@@ -134,19 +146,26 @@ export class ClaudeAiService {
       throw new Error('Invalid record context size');
     }
     const evidence = sources.length ? sources.map((source, index) => ({
-      number: index + 1, title: source.title, content: source.content,
+      // An allergy is repeated as it is recorded: "[2]" in its text would be taken for a reference, and the answer refused.
+      number: index + 1, title: source.title, content: source.kind === 'allergy' ? source.content.replace(/\[(\d+)\]/g, '($1)') : source.content,
       ...(source.kind?{kind:source.kind,provenance:source.provenance,quality:source.quality,
         recordedAt:source.recordedAt,effectiveAt:source.effectiveAt}:{}),
       // Set by the server from the record itself (evidenceOrigin), in the reader's words.
       ...(source.origin?{origin:originLabel(source.origin,audience)}:{}),
+      // ID-8b (staff chat only): set by the server when the record is of a record merged into the open one.
+      ...(source.fromMergedRecord?{mergedRecord:MERGED_RECORD_LABEL}:{}),
     })) : [];
+    // Staff chat only: nothing of the record matched, and the chart's allergies, which are read for every answer, came alone.
+    const allergiesOnly = sources.length > 0 && sources.every(source => source.kind === 'allergy');
+    const nothingInThem = allergiesOnly && sources.length === 1 && sources[0]?.fields?.total === 0;
     const messages = this.messages(question, history);
     messages[messages.length - 1]!.content = JSON.stringify({ question, authorizedRecords: evidence,
       currentDate:new Date().toISOString().slice(0,10),
       relatedEvidence:sources.flatMap((s,i)=>'encounterId' in s&&s.encounterId?sources.flatMap((other,j)=>j>i&&'encounterId' in other&&other.encounterId===s.encounterId?[{references:[i+1,j+1],relation:'same recorded encounter; does not prove causation'}]:[]):[]),
       coverage:coverage?{...coverage,...(pendingDocumentsNote(coverage.pendingDocuments)?{note:pendingDocumentsNote(coverage.pendingDocuments)}:{})}:null,
       labComparisons:labComparisons(sources.filter((s):s is Evidence=>'kind' in s)),
-      availability: sources.length ? 'Current authorized patient evidence retrieved.' : 'NONE: No matching readable authorized evidence was retrieved; do not assume no records exist.' });
+      availability: allergiesOnly ? 'ALLERGIES ONLY: Apart from the allergies saved in the chart, no matching readable authorized evidence was retrieved; do not assume no records exist.'
+        : sources.length ? 'Current authorized patient evidence retrieved.' : 'NONE: No matching readable authorized evidence was retrieved; do not assume no records exist.' });
     const result=await this.invoke(PURPOSE
       + '\nCurrent authorized record evidence is supplied as JSON data in the last user message. '
       + 'Source content may be an excerpt; its separate provenance, quality and dates apply to the entire excerpt. '
@@ -161,18 +180,21 @@ export class ClaudeAiService {
       + 'matching that record\'s origin: the patient added it, a health worker recorded it, it came from a scanned paper record, or it is from the Health ID profile'
       + (audience==='patient'?' (speak to the patient as "you": for example "you added this")':'')+'. '
       + 'Use only the given origin; never guess, merge or upgrade it. Something the patient added, or read from a scanned paper record, is not a health worker\'s confirmed finding. '
+      + 'A record with mergedRecord was recorded in another record of this patient that was merged into this one; when you use it, say so. '
       + 'If evidence is NONE, acknowledge the question naturally and explain what you cannot verify; '
       + 'you can explain what you would be able to do with released notes. Do not use citations when no evidence exists. '
       + 'With NONE evidence, never state or repeat patient facts from earlier replies as if they were in the record; '
       + 'say in bold that nothing matching was found this time, then suggest one or two short things to try, '
       + 'such as naming the condition or medicine, giving a year, or asking for a summary of the record. '
+      + (allergiesOnly?(nothingInThem?'Only the allergy list was read this time, and it is empty. ':'Only the allergies saved in the chart were found this time. ')+'If the question is about allergies, a reaction, a medicine, a vaccine, a treatment, an operation or what to be careful about, or asks for a summary, answer from them. '
+        + 'For anything else say in bold that nothing matching was found this time, in kind=explanation blocks without references, never that there is none, and suggest one or two short things to try, as above. ':'')
       + 'When coverage is incomplete, say what is missing in plain words (coverage.note gives the wording for documents still being read). '
       + (sources.length?' Return JSON blocks: kind=record for every paragraph with patient facts, with current source references. kind=explanation must contain no patient facts and no references. Do not embed citation markers in block text. ':'')
       + 'Do not repeat the same stock warning on every turn. When records cannot answer a question, say so.'
       + (sources.length&&order?ORDER_RULES[order]:'')
       + rules(audience) + FORMAT_RULES + (sources.length?BLOCK_FORMAT:''),
     messages, signal, audience, sources.length?jsonAnswerSchema:undefined);
-    if(!sources.length){const text=removeDashes(result);if(audience==='patient'&&text.length>PATIENT_ANSWER_LIMIT)throw new ClaudeCallError('answer_too_long','Invalid answer size');return text;}
+    if(!sources.length){const text=removeDashes(result);if(text.length>ANSWER_LIMIT[audience])throw new ClaudeCallError('answer_too_long','Invalid answer size');return text;}
     const output=parseOutput(answerSchema,result);
     const paragraphs=output.blocks.map(block=>{
       const references=[...new Set(block.references)];
@@ -180,7 +202,7 @@ export class ClaudeAiService {
         ||(block.kind==='record'&&!references.length)||(block.kind==='explanation'&&references.length))throw new ClaudeCallError('output_invalid','Invalid grounded answer references');
       return removeDashes(block.text)+(references.length?' '+references.map(n=>'['+n+']').join(' '):'');
     });
-    const answer=paragraphs.join('\n\n');if(answer.length>(audience==='patient'?PATIENT_ANSWER_LIMIT:4000))throw new ClaudeCallError('answer_too_long','Invalid grounded answer size');
+    const answer=paragraphs.join('\n\n');if(answer.length>ANSWER_LIMIT[audience])throw new ClaudeCallError('answer_too_long','Invalid grounded answer size');
     return answer;
   }
 

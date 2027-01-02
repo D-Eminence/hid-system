@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { StartRefused } from '../common/start-refusal';
 
 const emptyToUndefined = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -19,6 +20,7 @@ function validProxy(value: string): boolean {
 }
 
 function databaseUrlOverridesTls(connectionString: string): boolean {
+  if (!URL.canParse(connectionString)) return false; // the setting's own check says so
   const url = new URL(connectionString);
   return ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation']
     .some((parameter) => url.searchParams.has(parameter));
@@ -72,7 +74,7 @@ const environmentSchema = z.object({
       context.addIssue({ code: 'custom', path: ['TRUST_PROXY_CIDRS'],
         message: 'Only explicit IP addresses or CIDRs are allowed' });
     }
-    if (new URL(environment.IDENTITY_API_URL).protocol !== 'https:') {
+    if (URL.canParse(environment.IDENTITY_API_URL) && new URL(environment.IDENTITY_API_URL).protocol !== 'https:') {
       context.addIssue({ code: 'custom', path: ['IDENTITY_API_URL'],
         message: 'IDENTITY_API_URL must use HTTPS in production' });
     }
@@ -96,7 +98,7 @@ export function getEnvironment(): Environment {
   if (cachedEnvironment) return cachedEnvironment;
   const result = environmentSchema.safeParse({ ...process.env,
     DATABASE_URL: process.env.OUTREACH_DATABASE_URL ?? process.env.DATABASE_URL });
-  if (!result.success) throw new Error(`Invalid Outreach configuration: ${result.error.issues
+  if (!result.success) throw new StartRefused(`Invalid Outreach configuration: ${result.error.issues
     .map((issue) => `${issue.path.join('.') || 'environment'}: ${issue.message}`).join('; ')}`);
   cachedEnvironment = result.data;
   return result.data;

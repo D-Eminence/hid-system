@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0171",
-    "count": 172,
+    "last": "0184",
+    "count": 185,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -785,6 +785,58 @@
       {
         "name": "0171_outreach_sensitive_tests.sql",
         "sha256": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4"
+      },
+      {
+        "name": "0172_admin_dashboard_counts.sql",
+        "sha256": "681dad2dfb2daf4367e58241541c88e833ce2713584751b1a9bc2a25b74a0a79"
+      },
+      {
+        "name": "0173_own_password_and_name.sql",
+        "sha256": "7a514f8472f6200af42eedbe77120c59cd273db8d362c740c39e2904100d19a0"
+      },
+      {
+        "name": "0174_patient_merge_requests.sql",
+        "sha256": "f412d878123421f296850777276a45ece28199580352936741a863f722f645a7"
+      },
+      {
+        "name": "0175_patient_merge_link.sql",
+        "sha256": "235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb"
+      },
+      {
+        "name": "0176_community_health_worker_role.sql",
+        "sha256": "10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9"
+      },
+      {
+        "name": "0177_registration_second_approval.sql",
+        "sha256": "4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a"
+      },
+      {
+        "name": "0178_outreach_volunteers_join_campaigns.sql",
+        "sha256": "cf99858f5998cb7724d276f87c42bf9da6d90a3689fe33adc042e2209f92daf0"
+      },
+      {
+        "name": "0179_outreach_team_member_removal.sql",
+        "sha256": "af82693d66e5f02ff735bf8c177d365f5d564918251ea1aaaabaf5292922435a"
+      },
+      {
+        "name": "0180_outreach_age_correction.sql",
+        "sha256": "ff5661b6d3c608f1b4dbeb200964ded0ca1cbb1d54e6094002972103f61f13a2"
+      },
+      {
+        "name": "0181_outreach_health_id_under_18.sql",
+        "sha256": "d03fdbdd24c4cf6bb64eb4b0106a592b42bf590ae622be6f5c5038ea8b10d24d"
+      },
+      {
+        "name": "0182_registration_candidates.sql",
+        "sha256": "7e15b8f4c05d9388733ffdf58c75ba2bbbf60832bd9ea62fda7595fd409809a5"
+      },
+      {
+        "name": "0183_outreach_screening_save_keys.sql",
+        "sha256": "e753df41128f7f19dc64dbed18a3e86bb96740cf423505403d318445bdb12646"
+      },
+      {
+        "name": "0184_outreach_registration_locks.sql",
+        "sha256": "3ce2230a8ec071d358c9d951708191896223348524a05963a68601e7be5bf6e4"
       }
     ]
   },

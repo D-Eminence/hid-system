@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import type { AuditService } from '../../audit/audit.service';
 import type { HidRequest } from '../../common/request-context';
 import type { DataAccessContext } from '../../common/request-context';
@@ -36,6 +37,8 @@ function setup(current: EncounterRow, openOrders = 0, signedNotes = 0) {
   const calls: { sql: string; values: unknown[] }[] = [];
   const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
+    // ID-8b, Q1: ending a visit first finds its patient through the chart's record ids (here the chart's own).
+    if (/^select patient_id::text as "patientId" from ehr\.encounters/.test(sql)) return { rows: [{ patientId }] };
     if (/for update/.test(sql)) return { rows: [current] };
     if (/as "openOrders"/.test(sql)) return { rows: [{ openOrders, signedNotes }] };
     if (/^\s*update ehr\.encounters/.test(sql)) {
@@ -158,7 +161,8 @@ describe('EHR-C8a what the patient sees afterwards (patient-self re-run)', () =>
   function patientRecords() {
     const authorizeSelf = jest.fn().mockResolvedValue({ ...actor, allowed: true,
       expiresAt: new Date(Date.now() + 30_000).toISOString() });
-    const query = jest.fn().mockResolvedValue({ rows: [] });
+    const query = jest.fn(async (sql: string, _values?: unknown[]) => ({ rows: sql === PATIENT_OWN_ALLERGIES_SQL
+      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : [] }));
     const transaction = jest.fn(async (_auth: unknown, _correlation: string, work: (c: PoolClient) => Promise<unknown>) =>
       work({ query } as unknown as PoolClient));
     const run = jest.fn(async (_c, _p, _a, _e, operation) => (await operation({ query })).value);

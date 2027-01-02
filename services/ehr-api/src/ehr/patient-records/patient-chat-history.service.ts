@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { createHash,randomUUID } from 'node:crypto';
 import { DatabaseService } from '../../database/database.service';
 import { AuditService } from '../../audit/audit.service';
+import { storableJson } from '../../common/broken-requests';
 import { DomainProblem } from '../../common/problem';
 import type { HidRequest } from '../../common/request-context';
 import { PatientRecordsService } from './patient-records.service';
@@ -49,12 +50,12 @@ export class PatientChatHistoryService {
       client => this.lock(client, authorization.patientId));
   }
   async save(request: HidRequest, generation: string, question: string, reply: ChatReply,
-    contextBindings: readonly ContextBinding[] = []) {
+    contextBindings: readonly ContextBinding[] = [], signal?: AbortSignal) {
     if (!reply.answer.trim() || reply.answer.length > 4000) {
       throw new DomainProblem(503, 'PATIENT_CHAT_UNAVAILABLE', 'Patient chat is temporarily unavailable');
     }
     await this.records.authorizeSelf(request);
-    const snapshot=await this.evidence.snapshot(request,undefined,[...new Set([...await this.documentBindings(request),
+    const snapshot=await this.evidence.snapshot(request,signal,[...new Set([...await this.documentBindings(request),
       ...contextBindings.filter(b=>'kind' in b&&['document','attachment'].includes(b.kind)).map(b=>(b as EvidenceBinding).id),
       ...reply.sources.filter(s=>'kind' in s&&['document','attachment'].includes(s.kind)).map(s=>(s as EvidenceBinding).id)])]);
     const auth=await this.records.authorizeSelf(request);
@@ -81,8 +82,9 @@ export class PatientChatHistoryService {
         if(!prior)bindings.push(binding(r));
       }
       const storedReply={...reply,sources:reply.sources.map(source=>{const {hash:_hash,...safe}=source as unknown as Record<string,unknown>;return safe;})};
+      signal?.throwIfAborted();
       await client.query(`insert into ehr.patient_chat_messages(patient_id,generation,question,reply,source_bindings)
-        values ($1,$2,$3,$4::jsonb,$5::jsonb)`, [auth.patientId, generation, question, JSON.stringify(storedReply), JSON.stringify(bindings)]);
+        values ($1,$2,$3,$4::jsonb,$5::jsonb)`, [auth.patientId, generation, question, storableJson(storedReply), JSON.stringify(bindings)]);
       await this.prune(client, auth.patientId);
       await this.audit.recordWithClient(client, { correlationId: request.correlationId, actorType: 'patient',
         actorSubject: auth.subject, actorAccountId: auth.accountId, patientId: auth.patientId,

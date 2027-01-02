@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { QueryResultRow } from 'pg';
 import { NotificationOtpClient, type OtpDeliveryOutcome } from '../auth/notification-otp.client';
-import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { consumeRateLimit } from '../auth/rate-limit';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
@@ -43,6 +43,13 @@ interface TeamRow extends QueryResultRow {
   expires_at: Date | string | null;
 }
 
+/** identity.end_outreach_team_membership (0179). */
+interface EndedRow extends QueryResultRow {
+  membership_id: string;
+  ended_at: Date | string;
+  campaigns_handed_over: number;
+}
+
 /** identity.preview_outreach_invitation (0115). */
 interface PreviewRow extends QueryResultRow {
   result: string;
@@ -70,6 +77,11 @@ function iso(value: Date | string | null | undefined): string | null {
 function unavailable(): DomainProblem {
   return new DomainProblem(503, 'OUTREACH_INVITATION_UNAVAILABLE',
     'Invitations are not working right now. Please try again in a few minutes.');
+}
+
+function teamUnavailable(): DomainProblem {
+  return new DomainProblem(503, 'OUTREACH_TEAM_UNAVAILABLE',
+    'This person\'s access could not be ended right now. Please try again in a few minutes.');
 }
 
 /** A facility the signed-in organiser works at is an outreach organisation and they organise it. */
@@ -111,7 +123,7 @@ export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () =>
   ['OUTREACH_INVITATION_INVALID', () => new DomainProblem(400, 'OUTREACH_INVITATION_INVALID',
     'Check the helper\'s name and email, then try again.')],
   ['OUTREACH_INVITATION_PASSWORD_INVALID', () => new DomainProblem(400, 'OUTREACH_INVITATION_PASSWORD_INVALID',
-    'That password could not be used. Choose another password of at least 12 characters.')],
+    'That password could not be used. Choose another password of at least 8 characters.')],
   ['OUTREACH_ORGANISER_SUSPENDED', () => new DomainProblem(423, 'OUTREACH_ORGANISER_SUSPENDED',
     'This outreach group has been paused by Health ID. Contact Health ID support.')],
   ['OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP', () => new DomainProblem(409, 'OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP',
@@ -119,6 +131,17 @@ export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () =>
   ['OUTREACH_GROUP_ROLE_INVALID', () => new DomainProblem(409, 'OUTREACH_GROUP_ROLE_INVALID',
     'An outreach group can only have organisers and helpers, never clinical roles.')],
   ['OUTREACH_ORGANISER_SIGNUP_DENIED', unavailable],
+];
+
+/** The refusal codes identity.end_outreach_team_membership (0179) raises, in plain English. */
+export const OUTREACH_TEAM_REFUSALS: ReadonlyArray<readonly [string, () => DomainProblem]> = [
+  ['OUTREACH_ORGANISER_PERMISSION_DENIED', teamOrganiserRequired],
+  ['OUTREACH_TEAM_MEMBER_NOT_FOUND', () => new DomainProblem(404, 'OUTREACH_TEAM_MEMBER_NOT_FOUND',
+    'That person is not in your team. Reload the list.')],
+  ['OUTREACH_TEAM_MEMBER_ORGANISER', () => new DomainProblem(409, 'OUTREACH_TEAM_MEMBER_ORGANISER',
+    'An organiser cannot be removed here. Contact Health ID support.')],
+  ['OUTREACH_TEAM_REASON_INVALID', () => new DomainProblem(400, 'OUTREACH_TEAM_REASON_INVALID',
+    'Shorten the reason to 300 characters.')],
 ];
 
 /** The database's command refusals in plain English. */
@@ -137,6 +160,11 @@ export function outreachInvitationProblem(error: unknown): DomainProblem {
 
 function organiserRequired(): DomainProblem {
   return new DomainProblem(403, 'OUTREACH_ORGANISER_REQUIRED', 'Only the organiser of this outreach group can invite helpers.');
+}
+
+function teamOrganiserRequired(): DomainProblem {
+  return new DomainProblem(403, 'OUTREACH_ORGANISER_REQUIRED',
+    'Only the organiser of this outreach group can end someone\'s access.');
 }
 
 /**
@@ -214,6 +242,30 @@ export class OutreachInvitationsService {
     };
   }
 
+  /**
+   * Ends a volunteer's membership of the organiser's group (0179). From their
+   * next request they reach nothing of the group; what they recorded stays
+   * under their name, and so does their login. The organiser becomes an admin
+   * of each campaign that would be left without a working one.
+   */
+  async removeMember(context: DataAccessContext, membershipId: string, reason?: string) {
+    if (!isOutreachOrganiserAt(context)) throw teamOrganiserRequired();
+    let row: EndedRow | undefined;
+    try {
+      row = await this.database.withTransaction(context, async (client) => (await client.query<EndedRow>(
+        'select * from identity.end_outreach_team_membership($1,$2)', [membershipId, reason ?? null])).rows[0]);
+    } catch (error) {
+      for (const [refusal, problem] of OUTREACH_TEAM_REFUSALS) {
+        if (hasRefusal(error, refusal)) throw problem();
+      }
+      throw teamUnavailable();
+    }
+    const endedAt = iso(row?.ended_at);
+    if (!row || !endedAt) throw teamUnavailable();
+    return { membershipId: row.membership_id, status: 'ended' as const, endedAt,
+      campaignsHandedOver: row.campaigns_handed_over };
+  }
+
   /** Cancels a pending invitation of the organiser's group. */
   async revoke(context: DataAccessContext, invitationId: string) {
     if (!isOutreachOrganiserAt(context)) throw organiserRequired();
@@ -259,7 +311,7 @@ export class OutreachInvitationsService {
    * counters commit.
    */
   async acceptWithPassword(input: AcceptOutreachInvitationDto, remoteIp: string | undefined, correlationId: string) {
-    assertPasswordLength(input.password);
+    assertNewPassword(input.password);
     const key = this.requireKey();
     await this.chargeNetwork(key, remoteIp, correlationId);
     const passwordHash = await hashAccountPassword(input.password);
@@ -285,14 +337,34 @@ export class OutreachInvitationsService {
     return { email, facilityId: row.facility_id, membershipId: row.membership_id, roleCode: OUTREACH_VOLUNTEER_ROLE };
   }
 
-  /** A signed-in account accepts (owner decision 5: it may also hold hospital roles elsewhere). */
-  async acceptForAccount(context: DataAccessContext, input: SignedInOutreachInvitationDto) {
+  /**
+   * The limit on tries from one network, for the route that signs in and
+   * accepts: charged before the password is looked at, as preview and
+   * acceptWithPassword charge theirs, from the same 20 an hour.
+   */
+  async chargeTry(remoteIp: string | undefined, correlationId: string): Promise<void> {
+    await this.chargeNetwork(this.requireKey(), remoteIp, correlationId);
+  }
+
+  /**
+   * An account accepts (owner decision 5: it may also hold hospital roles
+   * elsewhere): signed in, or with the password just checked. The command
+   * compares its email with the invitation's and checks the person. It answers
+   * a `result` so that a wrong link it counted commits; with `countRefusal`
+   * false every refusal is rolled back and leaves the invitation as it was.
+   */
+  async acceptForAccount(context: DataAccessContext, input: SignedInOutreachInvitationDto,
+    { countRefusal = true }: { countRefusal?: boolean } = {}) {
     const key = this.requireKey();
     let row: AcceptRow | undefined;
     try {
-      row = await this.database.withTransaction(context, async (client) => (await client.query<AcceptRow>(
-        'select * from identity.accept_outreach_invitation_for_account($1,$2)',
-        [input.invitationId, linkHmac(key, input.invitationId, input.token)])).rows[0]);
+      row = await this.database.withTransaction(context, async (client) => {
+        const answer = (await client.query<AcceptRow>(
+          'select * from identity.accept_outreach_invitation_for_account($1,$2)',
+          [input.invitationId, linkHmac(key, input.invitationId, input.token)])).rows[0];
+        if (!countRefusal && answer?.result !== 'ready') throw invitationResultProblem(answer?.result);
+        return answer;
+      });
     } catch (error) {
       throw outreachInvitationProblem(error);
     }

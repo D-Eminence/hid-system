@@ -2,8 +2,8 @@ import type { ChatReply, ContextBinding } from './patient-chat-history.service';
 import { originLabel,type Evidence,type EvidenceBinding,type SourceKind } from './patient-evidence.types';
 
 /**
- * Patient-chat safeguards applied by the server, never by the model. Staff
- * chat uses none of this.
+ * Patient-chat safeguards applied by the server, never by the model. Staff chat has
+ * its own line (staff-chat-allergies.ts).
  */
 export const RESULT_LINE = 'Talk to your doctor about what this result means.';
 // Wording to be confirmed by Ola (design D6).
@@ -147,6 +147,8 @@ export const KIND_LABELS: Record<SourceKind,string> = {
   investigation: 'Test request', lab_result: 'Lab result', vital: 'Vital signs', document: 'Clinical document',
   attachment: 'Imported document', import: 'Imported history', import_version: 'Earlier version of imported history',
   health_profile: 'Imported health profile', profile: 'Age and sex',
+  // Staff chat only: no source of a patient's own chat is of this kind.
+  allergy: 'Allergy in the chart',
 };
 const FIELD_LABELS: Record<string,string> = {
   noteType: 'Note type', text: 'Text', signedAt: 'Signed', type: 'Type', startedAt: 'Started', endedAt: 'Ended',

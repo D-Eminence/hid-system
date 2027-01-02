@@ -6,6 +6,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { emailFirstName } from '../auth/email-first-name';
 import { GoogleAuthenticationService } from '../auth/google-authentication.service';
 import { NotificationOtpClient } from '../auth/notification-otp.client';
+import { assertNewPassword } from '../auth/password-hash';
 import { consumeRateLimit, rateLimitBlocked, type RateLimitWindow } from '../auth/rate-limit';
 import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import { DomainProblem } from '../common/problem';
@@ -89,7 +90,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(PatientEnrollmentService.name);
   /** The welcome email: sent after the activation answers, never waited for. */
   private readonly welcomes = new AfterResponseTasks(this.logger,
-    'Health ID welcome email could not be sent');
+    'Health ID welcome email could not be sent', 'WELCOME_EMAIL_SEND_FAILED');
 
   constructor(private readonly database: DatabaseService,
     private readonly ninProtector: NinIdentifierProtector,
@@ -493,9 +494,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
 
   async activate(cookie: string | undefined, password: string, correlationId: string,
     googleCookie?: string) {
-    if (typeof password !== 'string' || password.length < 12 || password.length > 256) {
-      throw new DomainProblem(400, 'PASSWORD_INVALID', 'Password must be 12–256 characters');
-    }
+    assertNewPassword(password);
     const row = await this.requireEnrollment(cookie, correlationId);
     if (row.state !== 'set_password' && row.state !== 'active') {
       throw new DomainProblem(409, 'ENROLLMENT_STAGE_INVALID', 'Contact verification is required');
@@ -577,6 +576,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     this.welcomes.run(correlationId, async () => {
       const delivery = await this.notification.deliverPatientWelcome({ patientId, recipient: contact,
         ...(firstName ? { firstName } : {}), healthId: hidCode, correlationId });
+      this.welcomes.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Health ID welcome email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

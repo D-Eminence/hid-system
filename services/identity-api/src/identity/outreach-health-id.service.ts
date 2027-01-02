@@ -49,9 +49,9 @@ export interface OutreachHealthIdConfirmResult {
 /** POST identity/outreach/health-id/create-unclaimed's answer (0120). The claim code is in no other answer. */
 export interface OutreachHealthIdCreateUnclaimedResult {
   healthId: string;
-  /** Shown once (printed on the slip); only its keyed HMAC is stored. */
-  claimCode: string;
-  claimExpiresAt: string;
+  /** Shown once (printed on the slip); only its keyed HMAC is stored. Null for a person under 18, who has none (0181). */
+  claimCode: string | null;
+  claimExpiresAt: string | null;
 }
 
 /** The 0119 per-registration cooldown between codes (identity.outreach_health_id_start). */
@@ -64,13 +64,18 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CONFIRM_WINDOW_SECONDS = 24 * 60 * 60;
 const CONFIRM_WINDOW_MAX = 30;
 
+/** Internal: the registration's age crossed 18 between the read and the command. */
+class AgeCorrectedMeanwhile extends Error {}
+
 const MESSAGES = {
   notFound: 'This registration was not found.',
   redacted: "This registration's details were removed, so a Health ID can't be created from it.",
   notAvailable: "Health IDs can't be created from this group's registrations.",
   suspended: 'This outreach group has been paused by Health ID. Contact Health ID support.',
   alreadyCreated: 'A Health ID was already created for this person.',
-  under18: "Health IDs for under-18s can't be created at outreach yet. A parent or guardian can do it later in the app.",
+  // The way by email only: create-unclaimed serves a person under 18.
+  under18: 'A Health ID for a person under 18 is made without an email.',
+  guardianRequired: "This registration has no parent's or guardian's name, so a Health ID can't be created for a person under 18.",
   nameInvalid: "The person's name on this registration can't be used for a Health ID. Check the name and register them again.",
   noPhone: "Add the person's phone number to create a Health ID.",
   phoneInvalid: "The person's phone number isn't a valid number, so a Health ID can't be created with it.",
@@ -283,30 +288,36 @@ export class OutreachHealthIdService {
    * OTP key and stored with its version (OTP_HMAC_KEY_VERSION), which the
    * claim flow verifies with. A volunteer may create at most
    * OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR (150 by default) in an hour.
+   *
+   * Under 18 (0181) it is made without a claim code, for a registration that
+   * names a parent or guardian; see createUnder18.
    */
   async createUnclaimed(input: { caseId: string }, context: DataAccessContext)
     : Promise<OutreachHealthIdCreateUnclaimedResult> {
     this.assertConfigured();
-    const registration = await this.run(() => this.database.withTransaction(context, (client) =>
-      this.registration(client, input.caseId)));
-    this.assertEligible(registration);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const registration = await this.run(() => this.database.withTransaction(context, (client) =>
+        this.registration(client, input.caseId)));
+      if (registration.existing_hid_code) throw this.alreadyCreated(registration.existing_hid_code);
+      try {
+        return await (Number(registration.age_years) < 18
+          ? this.createUnder18(registration, context) : this.createForAdult(registration, context));
+      } catch (error) {
+        // The age was corrected across 18 after it was read: read it again, once.
+        if (!(error instanceof AgeCorrectedMeanwhile)) throw error;
+      }
+    }
+    throw this.unavailable();
+  }
+
+  private async createForAdult(registration: RegistrationRow, context: DataAccessContext)
+    : Promise<OutreachHealthIdCreateUnclaimedResult> {
     const phone = this.registrationPhone(registration);
     const preflight = await this.database.withSystemTransaction(context.correlationId, async (client) => {
       // Counted before the phone is checked, so the check cannot be used to
       // probe phone numbers (or bind them) en masse.
-      const bucket = this.hmac('outreach-health-id-create-volunteer', context.actor.accountId);
-      const limited = await consumeRateLimit(client, 'account', bucket, {
-        windowSeconds: OUTREACH_HEALTH_ID_CREATION_WINDOW_SECONDS,
-        maxRequests: this.env.OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR });
-      if (limited) {
-        const blockedUntil = (await client.query<{ blocked_until: Date | null }>(
-          'select blocked_until from auth.otp_rate_limits where scope = $1 and bucket_hmac = $2',
-          ['account', bucket])).rows[0]?.blocked_until;
-        const retryAfterSeconds = blockedUntil
-          ? Math.max(1, Math.ceil((new Date(blockedUntil).getTime() - Date.now()) / 1000))
-          : OUTREACH_HEALTH_ID_CREATION_WINDOW_SECONDS;
-        return { retryAfterSeconds, ready: false, phoneBound: false };
-      }
+      const retryAfterSeconds = await this.creationWait(client, context);
+      if (retryAfterSeconds !== null) return { retryAfterSeconds, ready: false, phoneBound: false };
       if (!phone) return { retryAfterSeconds: null, ready: true, phoneBound: false };
       return {
         retryAfterSeconds: null,
@@ -317,14 +328,7 @@ export class OutreachHealthIdService {
           patientPhoneStoredForms(phone).map((form) => createContactLookupHmac('phone', form))),
       };
     });
-    if (preflight.retryAfterSeconds !== null) {
-      // The words give the real wait (refused tries count too, so it can be
-      // most of the hour), as Retry-After does.
-      const minutes = Math.max(1, Math.ceil(preflight.retryAfterSeconds / 60));
-      throw new DomainProblem(429, 'OUTREACH_HEALTH_ID_TOO_MANY_CREATIONS',
-        `Too many Health IDs created in a short time. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, undefined,
-        { extensions: { retryAfterSeconds: preflight.retryAfterSeconds } });
-    }
+    if (preflight.retryAfterSeconds !== null) throw this.tooManyCreations(preflight.retryAfterSeconds);
     if (!preflight.ready) throw this.unavailable();
     if (preflight.phoneBound) throw new DomainProblem(409, 'OUTREACH_HEALTH_ID_PHONE_TAKEN', MESSAGES.phoneTaken);
     const encryption = phone ? currentContactEncryption(this.env) : undefined;
@@ -341,7 +345,7 @@ export class OutreachHealthIdService {
         const row = await this.database.withTransaction(context, async (client) =>
           (await client.query<{ hid_code: string; patient_id: string; claim_expires_at: Date }>(
             'select * from identity.outreach_health_id_create_unclaimed($1,$2,$3,$4,$5,$6,$7,$8)',
-            [input.caseId, hid, phoneCiphertext, phoneLookup, encryption?.version ?? null,
+            [registration.registration_case_id, hid, phoneCiphertext, phoneLookup, encryption?.version ?? null,
               outreachClaimCodeHmac(this.otpKey, hid, claimCode), OUTREACH_CLAIM_KEY_VERSION,
               this.env.OTP_HMAC_KEY_VERSION])).rows[0]);
         if (!row?.hid_code || !row.claim_expires_at) throw this.unavailable();
@@ -357,10 +361,62 @@ export class OutreachHealthIdService {
             continue;
           }
         }
+        if (databaseMessage(error) === 'OUTREACH_HEALTH_ID_UNDER_18') throw new AgeCorrectedMeanwhile();
         throw this.problem(error);
       }
     }
     throw this.unavailable();
+  }
+
+  /**
+   * A person under 18 (0181): no account, no claim code. The registration's
+   * phone is usually the parent's, so it is neither checked nor stored. The
+   * parent's or guardian's name must be on the registration.
+   */
+  private async createUnder18(registration: RegistrationRow, context: DataAccessContext)
+    : Promise<OutreachHealthIdCreateUnclaimedResult> {
+    const retryAfterSeconds = await this.database.withSystemTransaction(context.correlationId,
+      (client) => this.creationWait(client, context));
+    if (retryAfterSeconds !== null) throw this.tooManyCreations(retryAfterSeconds);
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        const row = await this.database.withTransaction(context, async (client) =>
+          (await client.query<{ hid_code: string; patient_id: string }>(
+            'select * from identity.outreach_health_id_create_under_18($1,$2)',
+            [registration.registration_case_id, this.hidCodes.generate()])).rows[0]);
+        if (!row?.hid_code) throw this.unavailable();
+        return { healthId: row.hid_code, claimCode: null, claimExpiresAt: null };
+      } catch (error) {
+        if (databaseCode(error) === '23505' && databaseConstraint(error) === 'patients_hid_code_ci_uq') continue;
+        if (databaseMessage(error) === 'OUTREACH_HEALTH_ID_NOT_UNDER_18') throw new AgeCorrectedMeanwhile();
+        throw this.problem(error);
+      }
+    }
+    throw this.unavailable();
+  }
+
+  /** Counts one creation of this volunteer; the seconds to wait when that is too many in an hour, else null. */
+  private async creationWait(client: PoolClient, context: DataAccessContext): Promise<number | null> {
+    const bucket = this.hmac('outreach-health-id-create-volunteer', context.actor.accountId);
+    const limited = await consumeRateLimit(client, 'account', bucket, {
+      windowSeconds: OUTREACH_HEALTH_ID_CREATION_WINDOW_SECONDS,
+      maxRequests: this.env.OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR });
+    if (!limited) return null;
+    const blockedUntil = (await client.query<{ blocked_until: Date | null }>(
+      'select blocked_until from auth.otp_rate_limits where scope = $1 and bucket_hmac = $2',
+      ['account', bucket])).rows[0]?.blocked_until;
+    return blockedUntil
+      ? Math.max(1, Math.ceil((new Date(blockedUntil).getTime() - Date.now()) / 1000))
+      : OUTREACH_HEALTH_ID_CREATION_WINDOW_SECONDS;
+  }
+
+  private tooManyCreations(retryAfterSeconds: number): DomainProblem {
+    // The words give the real wait (refused tries count too, so it can be
+    // most of the hour), as Retry-After does.
+    const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+    return new DomainProblem(429, 'OUTREACH_HEALTH_ID_TOO_MANY_CREATIONS',
+      `Too many Health IDs created in a short time. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, undefined,
+      { extensions: { retryAfterSeconds } });
   }
 
   /** 0119's refusals as the agreed problems; anything else unchanged. */
@@ -385,6 +441,9 @@ export class OutreachHealthIdService {
       return this.alreadyCreated(typeof detail === 'string' ? detail : null);
     }
     if (has('OUTREACH_HEALTH_ID_UNDER_18')) return new DomainProblem(422, 'OUTREACH_HEALTH_ID_UNDER_18', MESSAGES.under18);
+    if (has('OUTREACH_GUARDIAN_REQUIRED')) {
+      return new DomainProblem(422, 'OUTREACH_GUARDIAN_REQUIRED', MESSAGES.guardianRequired);
+    }
     if (has('OUTREACH_HEALTH_ID_NAME_INVALID')) {
       return new DomainProblem(422, 'OUTREACH_HEALTH_ID_NAME_INVALID', MESSAGES.nameInvalid);
     }
@@ -450,7 +509,7 @@ export class OutreachHealthIdService {
     return false;
   }
 
-  /** What 0119's eligibility check refuses, answered before anything is sent. */
+  /** What 0119's eligibility check refuses on the way by email, answered before anything is sent. */
   private assertEligible(registration: RegistrationRow): void {
     if (registration.existing_hid_code) throw this.alreadyCreated(registration.existing_hid_code);
     if (Number(registration.age_years) < 18) {
@@ -521,6 +580,10 @@ export function emailHint(email: string): string {
 
 function databaseCode(error: unknown): string | undefined {
   return typeof error === 'object' && error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+}
+
+function databaseMessage(error: unknown): string | undefined {
+  return typeof error === 'object' && error && 'message' in error && typeof error.message === 'string' ? error.message : undefined;
 }
 
 function databaseConstraint(error: unknown): string | undefined {

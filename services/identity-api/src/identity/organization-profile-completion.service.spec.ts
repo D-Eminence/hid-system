@@ -252,7 +252,7 @@ describe('facility self sign-up activation and its quota (P4)', () => {
       await expect(completion.activate(value, password, correlationId))
         .rejects.toMatchObject({ status: 401, code: 'ORGANIZATION_COMPLETION_SESSION_INVALID' });
     }
-    await expect(completion.activate(token, 'too-short', correlationId))
+    await expect(completion.activate(token, '7 chars', correlationId))
       .rejects.toMatchObject({ status: 400, code: 'PASSWORD_INVALID' });
     expect(database.withSystemTransaction).not.toHaveBeenCalled();
     expect(hash).not.toHaveBeenCalled();

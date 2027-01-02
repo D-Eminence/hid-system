@@ -33,6 +33,12 @@ import type { NinStatus } from './nin-status';
  */
 export const NO_NIN_FACILITY_DAILY_ALERT = 50;
 
+/**
+ * registration_cases' unique (facility_id, created_by_account_id, idempotency_key), as PostgreSQL named it: a name
+ * has 63 characters at most, so the generated one is shortened.
+ */
+export const REPEATED_REQUEST_CONSTRAINT = 'registration_cases_facility_id_created_by_account_id_idempo_key';
+
 export type WithoutNinDecision = 'create_new' | 'link_existing' | 'reject';
 
 interface RegisterRow extends QueryResultRow {
@@ -88,18 +94,30 @@ export const WITHOUT_NIN_MESSAGES = {
   invalid: 'Some details are missing or not valid. Check them and try again.',
   statedHealthId: 'Give the Health ID only when the patient says they already have one.',
   denied: 'You cannot register patients at this facility.',
-  sealed: 'Registration without a NIN is not available at a demonstration or test facility.',
+  sealed: 'This facility can\'t register patients without a NIN.',
   keyReused: 'This request was already sent with different details. Start a new registration.',
   reviewDenied: 'Only an approver at this facility can decide this registration.',
   secondPerson: 'Another approver must decide this registration, because you started it.',
   notFound: 'This registration was not found at this facility.',
   notAwaiting: 'This registration has already been decided.',
+  /** 0177 and 0182, with a NIN or without: approve-new found a possible match the case does not list. */
+  newMatch: 'Someone already registered may be this person. Open this registration again to see them, then decide.',
   versionConflict: 'This registration has changed. Reload it and try again.',
   notCandidate: 'Choose one of the people listed for this registration.',
-  notWithoutNin: 'This registration has a NIN. Use the approve or link action instead.',
+  notWithoutNin: 'This registration has a NIN. Approve, link or close it instead.',
+  notWithNin: 'This registration has no NIN. Approve, link or reject it instead.',
   statedUnknownRecord: 'This Health ID belongs to an unknown patient record at this facility. Identify that record instead.',
   linkUnknownRecord: 'This record is not identified yet, so it cannot be linked. Identify it first.',
 } as const;
+
+/**
+ * Whether identity.register_patient_without_nin refuses this facility's desk
+ * (0145: a sealed demo or QA facility, NO_NIN_REGISTRATION_SEALED_FACILITY).
+ * Identity's runtime may execute both helpers. False for neither, and for a
+ * null id.
+ */
+export const WITHOUT_NIN_SEALED_SQL = `select coalesce(identity.sealed_demo_facility($1::uuid)
+           or identity.sealed_qa_facility($1::uuid), false) as sealed`;
 
 @Injectable()
 export class RegistrationWithoutNinService {
@@ -113,6 +131,18 @@ export class RegistrationWithoutNinService {
     @Optional() fieldProtector?: CollectedFieldProtector,
   ) {
     if (fieldProtector) this.fieldProtector = fieldProtector;
+  }
+
+  /**
+   * Whether this facility's desk may register a patient without a NIN: false
+   * where the database refuses it (WITHOUT_NIN_SEALED_SQL). Throws when the
+   * read gives no answer, so the caller decides.
+   */
+  async enabledAt(facilityId: string | undefined): Promise<boolean> {
+    const result = await this.database.query<{ sealed: unknown }>(WITHOUT_NIN_SEALED_SQL, [facilityId ?? null]);
+    const sealed = result?.rows?.[0]?.sealed;
+    if (typeof sealed !== 'boolean') throw new Error('The sealed facility read gave no answer');
+    return !sealed;
   }
 
   async register(input: RegisterWithoutNinDto, idempotencyHeader: string | undefined,
@@ -144,6 +174,7 @@ export class RegistrationWithoutNinService {
       keyVersion: this.fieldProtector.keyVersion,
     } : null;
     let row: RegisterRow;
+    let repeated = false;
     try {
       row = await this.hidGenerator.reserve<RegisterRow>(async (candidateHid) => {
         try {
@@ -161,6 +192,12 @@ export class RegistrationWithoutNinService {
           return { reserved: true as const, result };
         } catch (error) {
           if (isHidCollision(error)) return { reserved: false as const };
+          // The same request sent twice at once (a double click): the other was recorded first. The command, asked again,
+          // finds it and answers what it did.
+          if (!repeated && isDatabaseError(error) && error.code === '23505' && error.constraint === REPEATED_REQUEST_CONSTRAINT) {
+            repeated = true;
+            return { reserved: false as const };
+          }
           throw error;
         }
       });
@@ -229,7 +266,7 @@ export class RegistrationWithoutNinService {
     } catch (error) {
       const problem = this.translateReview(error);
       if (problem instanceof DomainProblem) {
-        await this.auditRefusal(context, 'identity.registration.without-nin.review', problem.code, caseId);
+        await this.auditRefusal(context, 'identity.registration.without-nin.review', problem.code, caseId, input.patientId);
       }
       throw problem;
     }
@@ -283,7 +320,11 @@ export class RegistrationWithoutNinService {
       case 'NO_NIN_REVIEW_NOT_WITHOUT_NIN':
         return new DomainProblem(409, 'REGISTRATION_CASE_HAS_NIN', WITHOUT_NIN_MESSAGES.notWithoutNin);
       case 'VERSION_CONFLICT':
-        return new DomainProblem(412, 'VERSION_CONFLICT', WITHOUT_NIN_MESSAGES.versionConflict);
+        // 0182: past a match the approver was not shown. The database raises it as this conflict, which an image
+        // before that release answers too, and gives the reason as the detail.
+        return error.detail === 'REGISTRATION_NEW_MATCH_FOUND'
+          ? new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', WITHOUT_NIN_MESSAGES.newMatch)
+          : new DomainProblem(412, 'VERSION_CONFLICT', WITHOUT_NIN_MESSAGES.versionConflict);
       case 'PATIENT_NOT_A_REVIEW_CANDIDATE':
         return new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', WITHOUT_NIN_MESSAGES.notCandidate);
       case 'PATIENT_RECORD_UNKNOWN':
@@ -295,8 +336,8 @@ export class RegistrationWithoutNinService {
     }
   }
 
-  /** A refusal answered before or by the database (whose own audit row rolled back with it). */
-  private auditRefusal(context: DataAccessContext, action: string, code: string, caseId?: string): Promise<void> {
+  /** A refusal answered before or by the database (whose own audit row rolled back with it), with the patient chosen for a link. */
+  private auditRefusal(context: DataAccessContext, action: string, code: string, caseId?: string, patientId?: string): Promise<void> {
     return this.audit.record({
       correlationId: context.correlationId,
       actorType: 'staff',
@@ -310,12 +351,12 @@ export class RegistrationWithoutNinService {
       ...(caseId ? { resourceId: caseId } : {}),
       outcome: 'denied',
       purposeOfUse: context.purposeOfUse,
-      details: { code },
+      details: { code, ...(patientId ? { patientId } : {}) },
     });
   }
 }
 
-function isDatabaseError(value: unknown): value is { code: string; message: string } {
+function isDatabaseError(value: unknown): value is { code: string; message: string; detail?: string; constraint?: string } {
   return typeof value === 'object' && value !== null
     && typeof (value as { code?: unknown }).code === 'string'
     && typeof (value as { message?: unknown }).message === 'string';

@@ -1,5 +1,6 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { failureOf } from '../common/broken-requests';
 import type { DataAccessContext } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
 
@@ -52,11 +53,20 @@ export class DatabaseService implements OnApplicationShutdown {
     this.pool = new Pool({ connectionString: environment.DATABASE_URL, max: environment.DATABASE_POOL_MAX,
       application_name: 'hid-outreach-api', ssl, idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000, statement_timeout: 15_000, query_timeout: 20_000 });
-    this.pool.on('error', (error) => {
-      const code = typeof (error as Error & { code?: unknown }).code === 'string'
-        ? (error as Error & { code: string }).code : 'unknown';
-      process.stderr.write(`PostgreSQL pool failure (hid-outreach-api, code=${code})\n`);
+    // The pool listens to a client only while it is idle, so each client has its own listener for as long as it is
+    // open. One lost connection can raise more than one error; it is logged once.
+    this.pool.on('connect', (client) => {
+      let logged = false;
+      client.on('error', (error) => {
+        if (logged) return;
+        logged = true;
+        const code = typeof (error as Error & { code?: unknown }).code === 'string'
+          ? (error as Error & { code: string }).code : 'unknown';
+        process.stderr.write(`PostgreSQL pool failure (hid-outreach-api, code=${code})\n`);
+      });
     });
+    // The pool raises an idle client's error again, after the client's own listener has it.
+    this.pool.on('error', () => undefined);
   }
 
   query<Row extends QueryResultRow>(text: string, values: readonly unknown[] = []): Promise<QueryResult<Row>> {
@@ -96,6 +106,7 @@ export class DatabaseService implements OnApplicationShutdown {
   private async transaction<Result>(context: DataAccessContext,
     operation: (client: PoolClient) => Promise<Result>, options: TransactionOptions): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       await client.query(`SET TRANSACTION ISOLATION LEVEL ${options.isolationLevel ?? 'READ COMMITTED'}`);
@@ -108,9 +119,9 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release(); }
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
+    } finally { client.release(unusable); }
   }
 
   async healthCheck(): Promise<void> { await this.pool.query('select 1'); }

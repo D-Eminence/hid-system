@@ -1,3 +1,4 @@
+import { StartRefused } from '../common/start-refusal';
 import { getEnvironment, resetEnvironmentForTests } from './environment';
 
 describe('Pharmacy production workload configuration', () => {
@@ -18,6 +19,24 @@ describe('Pharmacy production workload configuration', () => {
     PHARMACY_WORKLOAD_AUDIENCE: 'hid-pharmacy-api',
     PHARMACY_WORKLOAD_JWKS_URL: 'https://issuer.example/jwks',
     PHARMACY_EHR_CALLER_SUBJECT: 'workload:ehr', PHARMACY_OCR_CALLER_SUBJECT: 'workload:ocr',
+  });
+
+  it.each([
+    'PHARMACY_DATABASE_URL',
+    'IDENTITY_API_URL',
+    'PHARMACY_WORKLOAD_ISSUER_URL',
+    'PHARMACY_WORKLOAD_JWKS_URL',
+  ])('names %s in production when its address cannot be read, without what it holds', (name) => {
+    for (const held of ['https://made-up:pa#ss/word@db.example:5432/hid', 'made-up.example']) {
+      production();
+      process.env[name] = held;
+      resetEnvironmentForTests();
+      let refusal: unknown;
+      try { getEnvironment(); } catch (error) { refusal = error; }
+      expect(refusal).toBeInstanceOf(StartRefused);
+      expect((refusal as Error).message).toContain(name.replace('PHARMACY_DATABASE_URL', 'DATABASE_URL'));
+      expect((refusal as Error).message).not.toMatch(/made-up|pa#ss/);
+    }
   });
 
   it('accepts asymmetric audience-bound production configuration', () => {

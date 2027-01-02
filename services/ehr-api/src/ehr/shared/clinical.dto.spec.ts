@@ -43,6 +43,18 @@ const OPTIONAL_FIELDS: readonly [DtoConstructor, readonly string[]][] = [
 ];
 
 describe('clinical DTO optional-field semantics', () => {
+  it.each([[CreatePrescriptionDto, ['startsOn', 'endsOn']], [UpdatePrescriptionDto, ['endsOn']]] as [DtoConstructor, string[]][])(
+    "%p takes a day that exists, and refuses one that doesn't", async (Dto, fields) => {
+      for (const field of fields) {
+        const wrong = async (day: string): Promise<boolean> =>
+          (await validate(plainToInstance(Dto, { [field]: day }))).some((error) => error.property === field);
+        for (const day of ['2027-02-28', '2028-02-29']) expect([field, day, await wrong(day)]).toEqual([field, day, false]);
+        for (const day of ['2027-02-30', '0000-01-01', '9999-99-99', '28/02/2027']) {
+          expect([field, day, await wrong(day)]).toEqual([field, day, true]);
+        }
+      }
+    });
+
   it.each(OPTIONAL_FIELDS)('%p rejects explicit null for every optional field', async (Dto, fields) => {
     for (const field of fields) {
       const instance = plainToInstance(Dto, { [field]: null });

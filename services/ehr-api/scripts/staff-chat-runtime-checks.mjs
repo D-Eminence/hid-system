@@ -94,6 +94,18 @@ export async function staffChatRuntimeChecks({admin,runtime,patientA,patientB,st
   assert.ok(fileRows.rows.every(row=>row.patient_id===patientA),'Staff file evidence query remains patient-bound');
   assert.ok(rows.rows.every(row=>['note','prescription'].includes(row.kind)),'Source-kind filtering occurs in SQL');
   assert.ok(!rows.rows.some(row=>row.id==='a8000000-0000-4000-8000-000000000003'),'Foreign patient clinical note excluded');
+  // The whole staff read, as the restricted role. The chart's allergies come beside the other rows: the list health
+  // workers recorded, always, and none without the permission.
+  const chart=permitted=>new StaffEvidenceService({read:async()=>({records:[],pending:0,complete:true})},{staffReleasedResults:async()=>({records:[],nextCursor:null})},
+    {recordWithClient:async()=>{}},{staffPatientProfile:async()=>({patientId:patientA,version:1})}).bind({...a,permissions:[],allows:permitted,
+    context:{actor:{accountId:staffAccount},membershipId:membership,facilityId:facility}}).snapshot(request);
+  const everyKind=await chart(()=>true),withoutAllergies=await chart(kind=>kind!=='allergy');
+  const lists=everyKind.records.filter(r=>r.kind==='allergy'&&Array.isArray(r.fields.allergies));
+  assert.equal(lists.length,1,'The allergy list is in every read');assert.equal(lists[0].id,patientA,'And is this patient\'s');
+  assert.ok(!withoutAllergies.records.some(r=>r.kind==='allergy'),'No allergy without its permission');
+  const others=snapshot=>snapshot.records.filter(r=>r.kind!=='allergy').map(r=>[r.kind,r.id,r.hash]);
+  for(const kind of ['prescription','vital'])assert.ok(others(everyKind).some(([k])=>k===kind),kind+' in the staff read');
+  assert.deepEqual(others(everyKind),others(withoutAllergies),'The other records are the same with and without them');
   await tx(patientA,client=>client.query(`insert into ehr.staff_evidence_chunks(patient_id,source_kind,source_id,source_version,source_hash,chunk_no,model_id,embedding)
     values($1,'note',$2,'1',$3,0,'synthetic-staff-test',$4::vector)`,[patientA,randomUUID(),'b'.repeat(64),JSON.stringify(Array(1024).fill(0))]));
   assert.equal((await tx(patientB,client=>client.query('select * from ehr.staff_evidence_chunks'))).rows.length,0,'Vectors isolated by patient');

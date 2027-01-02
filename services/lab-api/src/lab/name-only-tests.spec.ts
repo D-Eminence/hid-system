@@ -12,6 +12,7 @@ import { LabExecutionsService } from './lab-executions.service';
 import { LabWorkItemsService } from './lab-work-items.service';
 import type { AcceptEhrLabOrderCommand } from './lab-work-items.types';
 import { LabOrderRouteAccess } from './order-route-access';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 import { LabOrderRouteCards } from './order-route-cards';
 
 // 0166 (ORD-7 F3): a lab test ordered by its name only. EHR sends it with both
@@ -159,6 +160,7 @@ describe('LabExecutionsService: a test by name only answers null codes (0166)', 
     test_code_system: null };
   const harness = () => {
     const client = { query: jest.fn(async (sql: string) => {
+      if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: true }] };
       if (sql.includes('from lab.specimens s')) return { rows: [{ id: specimenId, accession_id: execution.accession_id,
         patient_id: patientId, facility_id: facilityId, status: 'received', row_version: '3', work_item_id: workItemId }] };
       if (sql.includes('from lab.test_executions e join lab.work_item_requested_tests t')) return { rows: [execution] };

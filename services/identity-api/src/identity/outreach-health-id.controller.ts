@@ -47,7 +47,8 @@ export class OutreachHealthIdController {
    * route and status, never the answer. The database function writes its own
    * audit row in the creating transaction, so a failure of the request's
    * success row afterwards is logged and the 201 still answered: a 503 would
-   * lose a claim code that can never be shown again.
+   * lose a claim code that can never be shown again. For a person under 18
+   * there is no claim code: claimCode and claimExpiresAt are null (0181).
    */
   @Post('create-unclaimed')
   @HttpCode(201)

@@ -4,7 +4,8 @@ import { readFile, stat } from 'node:fs/promises';
 // could be a Health ID, those strings alone are checked against the Health IDs actually issued (identity-api,
 // POST /api/v1/identity/service/support/health-id-matches, migration 0109), and each issued one is replaced with
 // HEALTH_ID_PLACEHOLDER before the text reaches Lex. Anything that stops the check stops the message: support-api
-// then answers 503 and sends nothing to Lex. Nothing here logs.
+// then answers 503 and sends nothing to Lex. A message with more than MAX_CANDIDATES is answered 400 before the check
+// (server.mjs). Nothing here logs.
 
 /** Health ID characters (identity-api's HID_ALPHABET): no I, O, 0 or 1. */
 const HEALTH_ID_CHARACTERS = /^[A-HJ-NP-Z2-9]+$/;
@@ -14,6 +15,7 @@ const SEPARATOR = /^[\s\-‐-―_.:#/]$/u;
 const MAX_SEPARATORS = 3;
 /** Parts of one Health ID typed apart, at most ("AB2 CD3 EF4"). */
 const MAX_PARTS = 3;
+/** The most candidates one message may hold: as many as identity-api takes in one call (SUPPORT_HEALTH_ID_CANDIDATE_LIMIT). */
 export const MAX_CANDIDATES = 200;
 export const HEALTH_ID_PLACEHOLDER = '[Health ID]';
 const MAX_WORKLOAD_TOKEN_LENGTH = 16_384;
@@ -118,16 +120,18 @@ export function healthIdCheck({ identityApiUrl, mode = 'jwt', tokenFile, localTo
     if (!candidates.length) return text;
     if (candidates.length > MAX_CANDIDATES) throw new Error('Too many Health ID candidates');
     const asked = candidates.map((candidate) => candidate.healthId);
+    // A network failure or timeout (fetch's "fetch failed" TypeError, an AbortError) is a provider failure, so it is
+    // thrown as a plain error: support-api sends only code defects to crash reporting (failure-reporting.mjs).
     const response = await fetch(configured.endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: { 'content-type': 'application/json', 'x-hid-internal-caller': 'support-api', ...credential },
       body: JSON.stringify({ candidates: asked }),
-    });
+    }).catch(() => { throw new Error('Support Health ID check failed'); });
     if (response.status !== 200 || !response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Support Health ID check failed');
     }
-    const body = await boundedText(response);
+    const body = await boundedText(response).catch(() => { throw new Error('Invalid Health ID check answer'); });
     let answer;
     try { answer = JSON.parse(body); } catch { throw new Error('Invalid Health ID check answer'); }
     const known = new Set(asked);

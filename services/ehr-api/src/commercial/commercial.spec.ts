@@ -131,6 +131,12 @@ describe('BILL-1 patient billing (0157-0162)', () => {
       expect(calls[0]?.values).toEqual([false]);
     });
 
+    it('asks for a call that PostgreSQL cancels to be made again', async () => {
+      const { controller: routes, database } = controller({ id: billId });
+      await routes.bill(request(), billId);
+      expect(jest.mocked(database.withTransaction).mock.calls[0]?.[2]).toEqual({ repeatWhenCancelled: true });
+    });
+
     it('refuses a member without the code before the database, in plain words, and audits the refusal', async () => {
       const { controller: routes, calls } = controller({});
       const problem = await problemOf(routes.voidPayment(request(), billId, paymentId,

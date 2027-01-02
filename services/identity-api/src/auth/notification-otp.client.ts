@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Injectable, Logger } from '@nestjs/common';
+import { reportAbnormality } from '@hid/server-telemetry';
 import { getEnvironment } from '../config/environment';
 import { IntegrationRuntimeService } from '../integrations/integration-runtime.service';
 import { WEB_PUSH_DELIVERY_TIMEOUT_MS } from '../web-push/web-push-endpoint';
@@ -445,6 +446,26 @@ export class NotificationOtpClient {
   }
 
   /**
+   * A "Book a demo" or "Earn with Health ID" request, to the Health ID team's
+   * inbox (owner decision of 31 December 2026). notification-api fixes the
+   * recipient; nothing here names one. Keyed by the stored request, so each is
+   * sent once. Best-effort: the visitor never waits for it, and the request is
+   * in the admin list whatever the outcome.
+   */
+  async deliverDemoRequest(input: {
+    requestId: string;
+    details: Record<string, string>;
+    receivedAt: Date;
+    correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
+    return this.post('demo-request', `demo-request:${input.requestId}`, input.correlationId, {
+      ...input.details, receivedAt: input.receivedAt.toISOString(), plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
    * N1 (B6, 0097): ask notification-api to send one empty web push (it signs
    * the VAPID token; Identity never holds the private key). Keyed
    * web-push:<subscriptionId>:<claimedThrough epoch ms>, the round. No
@@ -511,7 +532,8 @@ export class NotificationOtpClient {
 
   private async post(path: 'otp' | 'emergency-contact-alert' | 'staff-invitation' | 'patient-welcome'
     | 'password-reset-code' | 'staff-password-reset-code' | 'password-updated' | 'email-change-code' | 'contact-changed'
-    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice',
+    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice'
+    | 'demo-request',
     idempotencyKey: string, correlationId: string,
     body: Record<string, unknown>, timeoutMs: number,
   ): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
@@ -572,7 +594,22 @@ export class NotificationOtpClient {
     }
   }
 
+  /**
+   * The headers that prove this caller to Notification. In JWT mode a missing,
+   * invalid or expired token means the workload token agent (the sidecar)
+   * failed to start or to renew; that is logged here as the fixed line
+   * {"event":"hid.abnormality","code":"NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE"}
+   * (at most once a minute per process), which a CloudWatch metric filter
+   * counts, instead of from the agent: the agent holds the task credentials
+   * and the tokens, so it loads no third-party code.
+   */
   private async credentials(): Promise<WorkloadCredential> {
+    const credential = await this.readCredentials();
+    if ('unavailable' in credential) reportAbnormality('NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE');
+    return credential;
+  }
+
+  private async readCredentials(): Promise<WorkloadCredential> {
     if (this.environment.NOTIFICATION_SERVICE_IDENTITY_MODE === 'local-secret') {
       return { headers: this.environment.NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN
         ? { 'x-hid-service-token': this.environment.NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN }

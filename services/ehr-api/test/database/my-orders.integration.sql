@@ -338,6 +338,14 @@ begin
     (select relowner::regrole::text from pg_class where oid = 'ehr.prescriptions'::regclass));
 end $$;
 grant execute on function pg_temp.owner_reads(uuid) to hid_ehr_api_runtime;
+-- An owner that bypasses row-level security (a superuser on a freshly built database) reads every row, with or
+-- without 0143, so the four cases below hold only under an owner that does not.
+select (select role_row.rolsuper or role_row.rolbypassrls from pg_roles role_row
+         where role_row.oid = (select relowner from pg_class where oid = 'ehr.prescriptions'::regclass))::text
+       as owner_bypasses \gset
+\if :owner_bypasses
+\echo 'my orders suite: the tables'' owner bypasses row-level security, so section 4 is skipped'
+\else
 create function pg_temp.answer(statement text) returns text language plpgsql as $f$
 declare
   result text;
@@ -369,6 +377,7 @@ select pg_temp.check_case('4 no marker is left behind', '0',
      ((now() at time zone 'Africa/Lagos')::date - 90), null, null, null, 1) listed
     where pg_temp.owner_reads('f1439000-0000-4000-8000-0000000000a3') > 0));
 reset role;
+\endif
 
 -- 5. The bounds: 2,100 more patients D may not read, each with one active
 -- prescription newer than everything above. The first page asks 1,000

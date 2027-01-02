@@ -9,7 +9,8 @@ import type { HidRequest } from '../common/request-context';
 import type { DataAccessContext } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
-import { LabWorkItemsService, WORK_LIST_QUERY } from './lab-work-items.service';
+import { LabWorkItemsController } from './lab-work-items.controller';
+import { LabWorkItemsService, WORK_ITEM_BY_ACCESSION_QUERY, WORK_LIST_QUERY } from './lab-work-items.service';
 import { LabOrderRouteAccess } from './order-route-access';
 import { LabOrderRouteCards } from './order-route-cards';
 import type { AcceptEhrLabOrderCommand } from './lab-work-items.types';
@@ -244,14 +245,14 @@ describe('LabWorkItemsService.list order: open work first', () => {
     facility_id: facilityId, ordering_facility_id: facilityId, source_ehr_order_id: orderId, source_ehr_order_version: '1',
     source_encounter_id: '70000000-0000-4000-8000-000000000001', status: 'accepted', priority: 'routine', accepted_by: accountId,
     accepted_at: new Date(Date.UTC(2026, 0, 1, 0, n)), row_version: '1', created_at: new Date(Date.UTC(2026, 0, 1, 0, n)),
-    order_route_id: null, test_name: `Test ${n}`, accession_id: null, accession_number: null, open_work, specimen_statuses: null,
-    clinical_indication: null as string | null });
+    order_route_id: null, test_name: `Test ${n}`, accession_id: null, accession_number: null, open_work, withdrawn: false,
+    specimen_statuses: null, clinical_indication: null as string | null });
   const build = (rows: ReturnType<typeof row>[]) => {
     const statements: string[] = [];
     const workListValues: unknown[][] = [];
     const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
       statements.push(sql);
-      if (sql === WORK_LIST_QUERY) { workListValues.push(values); return { rows }; }
+      if (sql === WORK_LIST_QUERY || sql === WORK_ITEM_BY_ACCESSION_QUERY) { workListValues.push(values); return { rows }; }
       if (sql === RECEIVES) return { rows: [{ receives: null, routes_here: null }] };
       return { rows: [] };
     }) } as unknown as PoolClient;
@@ -287,16 +288,23 @@ describe('LabWorkItemsService.list order: open work first', () => {
     expect(flat.match(/\$\d/g)!.every((p) => p === '$1' || p === '$2')).toBe(true);
   });
 
-  it('counts work as done only when every requested test has a released, current, valid result', () => {
-    // A work item is open unless every requested test it has is among the released ones; with no requested test
+  it('counts work as done only when every requested test has a released, current, valid result, or one withdrawn with no other work', () => {
+    // A work item is open unless every requested test it has is among the finished ones; with no requested test
     // the one row of the left join has none, so it is open.
-    expect(flat).toContain('not bool_and(d.requested_test_id is not null) as open_work from lab.work_items w '
-      + 'left join lab.work_item_requested_tests t on t.work_item_id=w.id left join released_tests d on d.requested_test_id=t.id');
+    expect(flat).toContain('not bool_and(d.requested_test_id is not null) as open_work, '
+      + 'bool_and(d.requested_test_id is not null) and bool_or(d.withdrawn) as withdrawn from lab.work_items w '
+      + 'left join lab.work_item_requested_tests t on t.work_item_id=w.id left join finished_tests d on d.requested_test_id=t.id');
     // Released: a release of the result's current version, the result's execution naming the test...
     expect(flat).toContain('select e.requested_test_id from lab.result_releases rel '
       + 'join lab.results r on r.id=rel.result_id and r.current_version=rel.result_version join lab.test_executions e on e.id=r.execution_id');
-    // ...and not marked entered in error, so a corrected or withdrawn result brings the work back.
-    expect(flat).toContain('not exists(select 1 from lab.result_invalidations i where i.result_id=r.id and i.result_version=r.current_version)');
+    // ...and no version of it withdrawn.
+    expect(flat).toContain('from lab.result_invalidations i join lab.results r on r.id=i.result_id join lab.test_executions e on e.id=r.execution_id');
+    expect(flat).toContain('and not exists(select 1 from withdrawn_results v where v.id=r.id)');
+    // A withdrawn result finishes its test unless the test has a released one, or another sample of it still has work.
+    expect(flat).toContain("select v.requested_test_id,true from withdrawn_results v "
+      + 'where not exists(select 1 from released_tests d where d.requested_test_id=v.requested_test_id) '
+      + "and not exists(select 1 from lab.specimens s where s.accession_id=v.accession_id and s.status in ('required','collected','received') "
+      + 'and not exists(select 1 from withdrawn_results o where o.specimen_id=s.id))');
   });
 
   it('reads each Lab table once, and the accession and specimens only for the 200 rows answered', () => {
@@ -305,15 +313,68 @@ describe('LabWorkItemsService.list order: open work first', () => {
     // read the requested tests twice and the accession and specimens again for each work item, and timed out at
     // about 1,000 work items under lab-api's 15-second limit.
     const reads = (table: string) => flat.match(new RegExp(`\\blab\\.${table}\\b`, 'g'))?.length ?? 0;
-    for (const table of ['work_items', 'work_item_requested_tests', 'result_releases', 'results', 'test_executions',
-      'result_invalidations', 'accessions', 'specimens']) expect([table, reads(table)]).toEqual([table, 1]);
-    // The released results are worked out once for the whole list, never once per work item...
-    expect(flat).toMatch(/^with released_tests as materialized \(/);
+    for (const table of ['work_items', 'work_item_requested_tests', 'result_releases', 'result_invalidations', 'accessions']) {
+      expect([table, reads(table)]).toEqual([table, 1]);
+    }
+    // The result, execution and specimens of a withdrawal are read for it alone, starting from the withdrawals.
+    for (const table of ['results', 'test_executions', 'specimens']) expect([table, reads(table)]).toEqual([table, 2]);
+    // The withdrawn and the released results are worked out once for the whole list, never once per work item...
+    expect(flat).toMatch(/^with withdrawn_results as materialized \(.*\), released_tests as materialized \(.*\), finished_tests as materialized \(/);
     // ...and the accession and specimens are read after the 200 rows are chosen.
     expect(flat.indexOf('lab.accessions')).toBeGreaterThan(cut);
-    expect(flat.indexOf('lab.specimens')).toBeGreaterThan(cut);
+    expect(flat.lastIndexOf('lab.specimens')).toBeGreaterThan(cut);
     // Every read stays within the session's facility, as row-level security already requires.
-    for (const test of ['rel.facility_id=$1::uuid', 'e.facility_id=$1::uuid', 'w.facility_id=$1::uuid']) expect(flat).toContain(test);
+    for (const test of ['i.facility_id=$1::uuid', 'rel.facility_id=$1::uuid', 'e.facility_id=$1::uuid', 'w.facility_id=$1::uuid']) {
+      expect(flat).toContain(test);
+    }
+  });
+
+  it('list says withdrawn only of a work item closed by a withdrawn result', async () => {
+    const { service } = build([row(1), { ...row(2, false), withdrawn: true }, row(3, false)]);
+    const answer = await service.list(reader);
+    expect(answer.items.map((item) => [item.openWork, (item as { withdrawn?: unknown }).withdrawn]))
+      .toEqual([[true, undefined], [false, true], [false, undefined]]);
+  });
+
+  describe('by accession number (the number on the tube and the slip)', () => {
+    const byNumber = WORK_ITEM_BY_ACCESSION_QUERY.replace(/\s+/g, ' ');
+
+    it('answers the one work item in the list\'s shape, whatever its age, asking with the number trimmed and in capitals', async () => {
+      const { service, workListValues, statements } = build([row(1, false)]);
+      const answer = await service.list(reader, ' lab-20260101-0000000042 ');
+      expect(workListValues).toEqual([[facilityId, 'LAB-20260101-0000000042']]);
+      expect(statements).toContain(WORK_ITEM_BY_ACCESSION_QUERY);
+      expect(statements).not.toContain(WORK_LIST_QUERY);
+      const whole = await build([row(1, false)]).service.list(reader);
+      expect(answer).toEqual(whole);
+      // No window and no 200-row limit; the same finished rule; bound to the session's facility.
+      expect(byNumber).not.toMatch(/accepted_at >=|limit 200/);
+      expect(byNumber).toContain('w.id=(select a.work_item_id from lab.accessions a where a.facility_id=$1::uuid and a.accession_number=$2)');
+      expect(byNumber).toContain('finished_tests as materialized');
+    });
+
+    it('answers an empty list for a number it has not, and refuses one that is no number with 400 before any read', async () => {
+      const { service, statements } = build([]);
+      expect((await service.list(reader, 'LAB-20260101-0000000043')).items).toEqual([]);
+      const before = statements.length;
+      for (const text of ['', '   ', 'LAB 1; select', 'x'.repeat(65)]) {
+        await expect(service.list(reader, text)).rejects.toMatchObject({ status: 400, code: 'INVALID_ACCESSION_NUMBER' });
+      }
+      await expect(service.list(reader, ['A', 'B'] as never)).rejects.toMatchObject({ status: 400 });
+      expect(statements).toHaveLength(before);
+      await expect(service.list({ ...reader, actor: { ...reader.actor, permissions: [] } }, 'LAB-20260101-0000000042'))
+        .rejects.toMatchObject({ status: 403, code: 'LAB_WORK_ITEM_ACCESS_DENIED' });
+    });
+
+    it('is a query of the work list\'s own route', async () => {
+      const list = jest.fn().mockResolvedValue({ items: [] });
+      const controller = new LabWorkItemsController({ list } as never);
+      const request = { correlationId: context.correlationId, facilityId, actor: context.actor, method: 'GET',
+        header: (name: string) => ({ authorization: 'Bearer x', 'x-purpose-of-use': 'direct-care' } as Record<string, string>)[name] } as never;
+      await controller.list(request, 'LAB-20260101-0000000042');
+      await controller.list(request);
+      expect(list.mock.calls.map((call) => call[1])).toEqual(['LAB-20260101-0000000042', undefined]);
+    });
   });
 
   it('works the window\'s first day out on each request, so a running service moves on at the Lagos midnight', async () => {
@@ -357,7 +418,7 @@ describe('LabWorkItemsService.list order: open work first', () => {
   // from work waiting for a test, and nothing ever reached its Done stage (lab-flow step 10).
   it('list answers openWork from open_work', async () => {
     // The answered rows carry the open_work the 200 were chosen by, and each item says it.
-    expect(flat.slice(cut)).toMatch(/^ limit 200\) select .*\ba\.accession_number,w\.open_work,array_remove\(.* from shown w /);
+    expect(flat.slice(cut)).toMatch(/^ limit 200\) select .*\ba\.accession_number,w\.open_work,w\.withdrawn,array_remove\(.* from shown w /);
     const { service } = build([row(1), row(2, false)]);
     const answer = await service.list(reader);
     expect(answer.items.map((item) => [item.id, (item as { openWork?: unknown }).openWork]))
@@ -370,7 +431,7 @@ describe('LabWorkItemsService.list order: open work first', () => {
     // The 200 rows are chosen with the column, and the answered rows carry it.
     expect(flat.slice(0, cut)).toMatch(/select w\.id,.*,w\.test_name,w\.clinical_indication, not bool_and\(/);
     expect(flat.slice(cut)).toMatch(/^ limit 200\) select .*,w\.test_name,w\.clinical_indication, a\.id::text as accession_id,/);
-    expect(flat).toMatch(/ group by w\.id,.*,w\.test_name,w\.clinical_indication,w\.open_work,a\.id,a\.accession_number order by /);
+    expect(flat).toMatch(/ group by w\.id,.*,w\.test_name,w\.clinical_indication,w\.open_work,w\.withdrawn,a\.id,a\.accession_number order by /);
     const said = 'Fever 3 days, 38.6 °C. No antimalarial taken yet.';
     const { service, audit } = build([{ ...row(1), clinical_indication: said }, row(2, false)]);
     const answer = await service.list(reader);

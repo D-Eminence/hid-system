@@ -11,6 +11,7 @@ import type { AuthorizationDecision, AuthorizationRequest } from '../identity/id
 import { LabWorkItemProgressBatchDto, WORK_ITEM_PROGRESS_BATCH_MAX_PATIENTS, WORK_ITEM_PROGRESS_MAX_IDS,
   progressBatchProblems } from './dto/work-item-progress.dto';
 import { LabWorkItemProgressController } from './work-item-progress.controller';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 import { LAB_WORK_ITEM_PROGRESS_QUERY, LabWorkItemProgressService, PROGRESS_BATCH_CHECK_BUDGET_MS,
   PROGRESS_BATCH_CHECK_CONCURRENCY } from './work-item-progress.service';
 
@@ -31,7 +32,7 @@ const allowedFor = (patientId: string): AuthorizationDecision => ({ allowed: tru
 
 interface Row {
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
-  test_count: number; released_count: number; released_at: Date | null;
+  test_count: number; released_count: number; released_at: Date | null; withdrawn?: boolean; any_withdrawn?: boolean;
 }
 const at = (time: string) => new Date(`2026-11-18T${time}:00Z`);
 const row = (workItem: string, sourceOrder: string, fields: Partial<Row> = {}): Row => ({ work_item_id: workItem,
@@ -46,8 +47,10 @@ type Decide = (patientId: string, signal: AbortSignal) => unknown;
  * as Postgres reads a uuid), and a fake Identity decided per patient. Each
  * transaction gets its own client, so a test can tell which one wrote a row.
  */
-function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patientId) => allowedFor(patientId)) {
+function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patientId) => allowedFor(patientId),
+  readable: (patientId: string) => boolean = () => true) {
   const query = jest.fn(async (sql: string, params: unknown[]) => {
+    if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: readable(params[0] as string) }] };
     if (sql !== LAB_WORK_ITEM_PROGRESS_QUERY) return { rows: [] };
     const [patientId, , ids] = params as [string, string, string[]];
     const asked = new Set(ids.map((id) => id.toLowerCase()));
@@ -63,10 +66,14 @@ function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patient
   const identity = { authorize: jest.fn(async (patientId: string, _scope: string, _purpose: string,
     _context: DataAccessContext, options?: { signal?: AbortSignal }) =>
     decide(patientId, options?.signal as AbortSignal)) };
-  const audit = { recordWithClient: jest.fn() };
+  const auditRowWithClient = jest.fn();
+  const audit = { recordWithClient: auditRowWithClient, recordRequestedPatientWithClient: auditRowWithClient };
   const service = new LabWorkItemProgressService(database as never, identity as never, audit as never);
   return { service, query, database, identity, audit };
 }
+
+/** The progress statements sent (ID-8b: each runs in a savepoint, whose statements are left out here). */
+const progressCalls = (query: jest.Mock) => query.mock.calls.filter(([sql]) => sql === LAB_WORK_ITEM_PROGRESS_QUERY);
 
 type AuditCall = [{ transaction: number }, { patientId: string; outcome: string; details: Record<string, unknown> }];
 const auditCalls = (audit: { recordWithClient: jest.Mock }) => audit.recordWithClient.mock.calls as AuditCall[];
@@ -95,12 +102,12 @@ describe('POST lab/work-items/progress/batch (ORD-3, decision 4): route', () => 
     const progress = { readBatch: jest.fn().mockResolvedValue({ patients: [] }) };
     const controller = new LabWorkItemProgressController(progress as never);
     const headers: Record<string, string> = { cookie: 'hid_access=opaque', 'x-purpose-of-use': 'direct-care' };
-    const request = { method: 'POST', correlationId: context.correlationId, facilityId: facility, actor: context.actor,
+    const request = { method: 'POST', correlationId: context.correlationId, facilityId: facility, actor: context.actor, headers,
       header: (name: string) => headers[name.toLowerCase()] };
     const input = { patients: [{ patientId: patient(1), sourceEhrOrderIds: [order(1)] }] };
     await controller.readBatch(input, request as unknown as HidRequest);
     expect(progress.readBatch).toHaveBeenCalledWith(expect.objectContaining({ correlationId: context.correlationId,
-      facilityId: facility, purposeOfUse: 'direct-care' }), input);
+      facilityId: facility, purposeOfUse: 'direct-care' }), input, false);
   });
 });
 
@@ -250,9 +257,11 @@ describe('POST lab/work-items/progress/batch: answers', () => {
     expect(answer).toEqual({ patients: [
       { patientId: a, outcome: 'answered', items: [
         { sourceEhrOrderId: order(1), status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
-          lastResultAt: null },
+          lastResultAt: null, correctionPending: false, resultPending: false,
+          sampleRejected: false, sampleRejectedAt: null },
         { sourceEhrOrderId: order(11), status: 'not_received', receivedAt: null, collectedAt: null,
-          lastResultAt: null }] },
+          lastResultAt: null, correctionPending: false, resultPending: false,
+          sampleRejected: false, sampleRejectedAt: null }] },
       { patientId: b, outcome: 'denied', code: 'LAB_WORK_ITEM_ACCESS_DENIED' },
       { patientId: c, outcome: 'denied', code: 'CONSENT_REQUIRED' },
       { patientId: d, outcome: 'unavailable', code: 'IDENTITY_SERVICE_UNAVAILABLE' },
@@ -275,7 +284,7 @@ describe('POST lab/work-items/progress/batch: answers', () => {
       action: 'lab.work-item.progress.read', resourceType: 'lab-work-item-collection', resourceId: facility }));
 
     // Only the allowed patient's statement runs, and no other patient's ids reach any statement.
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(progressCalls(query)).toHaveLength(1);
     expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY, [a, facility, [order(1), order(11)]]);
     const parameters = JSON.stringify(query.mock.calls.map((call) => call[1]));
     for (const other of patients.slice(1)) {
@@ -317,25 +326,31 @@ describe('POST lab/work-items/progress/batch: answers', () => {
         row(work(1), order(1)),
         row(work(2), order(2), { accepted_at: at('09:01'), collected_at: at('09:30'), test_count: 2 }),
         row(work(3), order(3), { accepted_at: at('09:02'), collected_at: at('09:31'), test_count: 2,
-          released_count: 1, released_at: at('10:15') })],
+          released_count: 1, released_at: at('10:15'), any_withdrawn: true })],
       [patient(2)]: [
         row(work(4), order(4), { accepted_at: at('09:03'), collected_at: at('09:32'), released_count: 1,
           released_at: at('11:05') }),
-        row(work(5), order(5), { test_count: 0 })],
+        row(work(5), order(5), { test_count: 0 }),
+        row(work(6), order(6), { collected_at: at('09:33'), withdrawn: true, any_withdrawn: true })],
     };
     const patients = [
       { patientId: patient(1), sourceEhrOrderIds: [order(9), order(3), order(2), order(1)] },
-      { patientId: patient(2), sourceEhrOrderIds: [order(5), order(4), order(8)] }];
+      { patientId: patient(2), sourceEhrOrderIds: [order(5), order(4), order(8), order(6)] }];
     const batch = harness(rows);
-    const answer = await batch.service.readBatch(context, { patients });
+    const answer = await batch.service.readBatch(context, { patients }, true);
     const statuses = answer.patients.flatMap((entry) => ('items' in entry
       ? entry.items.map((item) => item.status) : []));
     expect(new Set(statuses)).toEqual(new Set(['not_received', 'received', 'sample_collected', 'some_results_ready',
-      'results_ready']));
+      'results_ready', 'result_withdrawn']));
+    // Beside 'some_results_ready' too, and only to a caller that asks for it.
+    const flagged = (given: typeof answer) => given.patients.flatMap((entry) => ('items' in entry
+      ? entry.items.filter((item) => item.withdrawn).map((item) => [item.sourceEhrOrderId, item.status]) : []));
+    expect(flagged(answer)).toEqual([[order(3), 'some_results_ready'], [order(6), 'result_withdrawn']]);
+    expect(flagged(await harness(rows).service.readBatch(context, { patients }))).toEqual([]);
     const successRows = auditCalls(batch.audit).map(([, event]) => event);
     for (const [index, entry] of patients.entries()) {
       const single = harness(rows);
-      const alone = await single.service.read(context, entry);
+      const alone = await single.service.read(context, entry, true);
       expect(answer.patients[index]).toEqual({ patientId: entry.patientId, outcome: 'answered', items: alone.items });
       const [, readEvent] = auditCalls(single.audit)[0]!;
       expect(successRows[index]).toEqual({ ...readEvent, details: { ...readEvent.details, via: 'batch' } });
@@ -355,10 +370,13 @@ describe('POST lab/work-items/progress/batch: answers', () => {
         { patientId: b, sourceEhrOrderIds: [order(3)] }] });
       expect(answer.patients).toEqual([
         { patientId: a, outcome: 'answered', items: [{ sourceEhrOrderId: order(2), status: 'not_received',
-          receivedAt: null, collectedAt: null, lastResultAt: null }] },
+          receivedAt: null, collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false,
+          sampleRejected: false, sampleRejectedAt: null }] },
         { patientId: b, outcome: 'answered', items: [{ sourceEhrOrderId: order(3), status: 'sample_collected',
-          receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null }] }]);
-      expect(query.mock.calls.map((call) => call[1])).toEqual([[a, facility, [order(2)]], [b, facility, [order(3)]]]);
+          receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null,
+          correctionPending: false, resultPending: false,
+          sampleRejected: false, sampleRejectedAt: null }] }]);
+      expect(progressCalls(query).map((call) => call[1])).toEqual([[a, facility, [order(2)]], [b, facility, [order(3)]]]);
       expect(auditCalls(audit).map(([, event]) => [event.patientId, event.details.workItemIds])).toEqual([
         [a, []], [b, [work(3)]]]);
     });
@@ -387,6 +405,19 @@ describe('POST lab/work-items/progress/batch: answers', () => {
     expect(allUnavailable.audit.recordWithClient).not.toHaveBeenCalled();
   });
 
+  it('answers a patient whose access ended after Identity\'s yes as denied, with one denied row, and the others as before', async () => {
+    const rows = Object.fromEntries([1, 2, 3].map((n) => [patient(n), [row(work(n), order(n))]]));
+    const { service, database, audit } = harness(rows, undefined, (id) => id !== patient(2));
+    const answer = await service.readBatch(context, { patients: [1, 2, 3].map((n) => ({ patientId: patient(n),
+      sourceEhrOrderIds: [order(n)] })) });
+    expect(answer.patients.map((entry) => ('code' in entry ? entry : [entry.outcome, entry.items.length]))).toEqual([
+      ['answered', 1], { patientId: patient(2), outcome: 'denied', code: 'LAB_WORK_ITEM_ACCESS_DENIED' }, ['answered', 1]]);
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    expect(auditCalls(audit).map(([, event]) => [event.patientId, event.outcome])).toEqual([[patient(1), 'success'],
+      [patient(2), 'denied'], [patient(3), 'success']]);
+    expect(auditCalls(audit)[1]![1].details).toEqual({ requestedCount: 1, reason: 'row_policy', via: 'batch' });
+  });
+
   it('B13: answers within the budget; a check still running is aborted and one not started is never made', async () => {
     const signals: AbortSignal[] = [];
     const { service, identity, query } = harness({ [patient(1)]: [row(work(1), order(1))] }, (patientId, signal) => {
@@ -404,7 +435,9 @@ describe('POST lab/work-items/progress/batch: answers', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(answer.patients).toEqual([
       { patientId: patient(1), outcome: 'answered', items: [{ sourceEhrOrderId: order(1), status: 'received',
-        receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null }] },
+        receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null,
+        correctionPending: false, resultPending: false,
+          sampleRejected: false, sampleRejectedAt: null }] },
       ...[2, 3, 4, 5, 6].map((n) => ({ patientId: patient(n), outcome: 'unavailable',
         code: 'PROGRESS_CHECK_TIME_LIMIT' }))]);
     expect(identity.authorize.mock.calls.map((call) => call[0])).toEqual([1, 2, 3, 4, 5].map(patient));
@@ -426,7 +459,7 @@ describe('POST lab/work-items/progress/batch: answers', () => {
       expect(Date.now() - started).toBeLessThan(1_000);
       expect(answer.patients.map((entry) => ('code' in entry ? entry.code : entry.outcome))).toEqual(['answered',
         'PROGRESS_CHECK_TIME_LIMIT', 'PROGRESS_CHECK_TIME_LIMIT']);
-      expect(query).toHaveBeenCalledTimes(1);
+      expect(progressCalls(query)).toHaveLength(1);
       expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY, [patient(1), facility, [order(1)]]);
     });
 
@@ -481,7 +514,9 @@ describe('POST lab/work-items/progress/batch: answers', () => {
       { patientId: patient(1), sourceEhrOrderIds: [order(1)] }] });
     expect(answer.patients.map((entry) => entry.patientId)).toEqual([patient(3), upper, patient(1)]);
     expect(answer.patients[1]).toEqual({ patientId: upper, outcome: 'answered', items: [{ sourceEhrOrderId: upperOrder,
-      status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null }] });
+      status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null,
+      correctionPending: false, resultPending: false,
+          sampleRejected: false, sampleRejectedAt: null }] });
     expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY, [upper, facility, [upperOrder]]);
   });
 });
@@ -500,8 +535,11 @@ describe('POST lab/work-items/progress/batch: lab-api\'s own Identity audit', ()
         () => reject(new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE',
           'Identity authorization service is unavailable')), { once: true }));
     }), lookupExactHid: jest.fn(), consentStatus: jest.fn() };
-    const audit = { record: jest.fn(), recordWithClient: jest.fn() };
-    const query = jest.fn(async () => ({ rows: [] }));
+    const auditRow = jest.fn();
+    const auditRowWithClient = jest.fn();
+    const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
+      recordRequestedPatientWithClient: auditRowWithClient };
+    const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_READABLE_SQL ? [{ allowed: true }] : [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };
     const service = new LabWorkItemProgressService(database as never, new IdentityService(provider, audit as never),

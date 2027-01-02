@@ -1,14 +1,17 @@
 import 'reflect-metadata';
 import { ErrorReportingInterceptor, initErrorReporting } from '@hid/server-telemetry';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { json, type Express } from 'express';
 import { AppModule } from './app.module';
+import { answerBrokenBody, originDenied, refuseTooDeep } from './common/broken-requests';
 import { DomainProblem, ProblemDetailsFilter } from './common/problem';
 import { preventResponseCaching } from './common/response-security.middleware';
+import { sayWhyNotStarted } from './common/start-refusal';
+import { RequestFieldsPipe } from './common/validation';
 import { getEnvironment } from './config/environment';
 import { PROFILE_PHOTO_BODY_LIMIT_BYTES } from './patient-profile/profile-photo';
 
@@ -39,7 +42,7 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin: (origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) => {
       if (!origin || allowedOrigins.has(origin)) callback(null, true);
-      else callback(new Error('Origin is not permitted'), false);
+      else callback(originDenied(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'OPTIONS'],
@@ -47,7 +50,8 @@ async function bootstrap(): Promise<void> {
     exposedHeaders: ['etag', 'location', 'x-correlation-id', 'x-csrf-token'],
     maxAge: 600,
   });
-  app.useGlobalPipes(new ValidationPipe({
+  app.use(answerBrokenBody, refuseTooDeep);
+  app.useGlobalPipes(new RequestFieldsPipe({
     whitelist: true,
     forbidNonWhitelisted: true,
     forbidUnknownValues: true,
@@ -64,4 +68,4 @@ async function bootstrap(): Promise<void> {
   Logger.log(`Listening at ${await app.getUrl()}`, 'Bootstrap');
 }
 
-void bootstrap();
+void bootstrap().catch(sayWhyNotStarted);

@@ -1,8 +1,10 @@
 import type {PoolClient} from 'pg';
+import {DomainProblem} from '../../common/problem';
 import {withPatientLines} from './patient-chat-safety';
 import {Logger} from '@nestjs/common';
 import {ClaudeCallError} from './claude-ai.service';
 import {PatientChatService} from './patient-chat.service';
+import {LIST_EMPTY,NOT_LOOKED,NO_ROOM,STAFF_ANSWER_LIMIT,allergySources} from './staff-chat-allergies';
 import {evidence,binding,type Evidence} from './patient-evidence.types';
 import {patientEvidence} from './patient-evidence.policy';
 jest.mock('../../config/environment',()=>({getEnvironment:()=>({AI_ENABLED:true,AI_EMBEDDING_MODEL_ID:'amazon.titan-embed-text-v2:0'})}));
@@ -240,11 +242,11 @@ describe('B1 server-added lines on patient answers',()=>{
   const reply=await invalid.service.answer(request,'Blood test?');
   expect(reply.answer).toBe('I could not verify an answer from the available records.');expect(reply.sources).toEqual([]);
  });
- it('gives staff replies no added lines',async()=>{
+ it('gives staff replies none of the patient\'s lines',async()=>{
   const s=setup();s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});
   s.answer.mockResolvedValue('Recorded results [1] [2] [3].');
   const reply=await s.service.answer(request,'Latest results',staffAccess(s,[LAB,DIAGNOSIS,PENDING]));
-  expect(reply.answer).toBe('Recorded results [1] [2] [3].');expect(reply.sources).toHaveLength(3);
+  expect(reply.answer).toBe(`Recorded results [1] [2] [3].\n\n${NOT_LOOKED}`);expect(reply.sources).toHaveLength(3);
   for(const line of [RESULT_LINE,DIAGNOSIS_LINE,CORRECTING_LINE])expect(reply.answer).not.toContain(line);
  });
  it('keeps a 3800-character answer plus every line within the 4000-character save limit',async()=>{
@@ -313,6 +315,30 @@ describe('B5 one patient per turn',()=>{
   access.authorize.mockResolvedValueOnce(auth).mockResolvedValue({...auth,patientId:'99999999-9999-4999-8999-999999999999'});
   await expect(s.service.answer(request,'Medicine',access as never)).rejects.toMatchObject({code:'CHAT_ACCESS_CHANGED'});
   expect(s.save).not.toHaveBeenCalled();
+ });
+ it('gives a staff member the answer that is saved, also when their sign-in was renewed since: asked again, it would be saved twice',async()=>{
+  const s=setup();const access=staffAccess(s,[RX]) as unknown as {authorize:jest.Mock};
+  s.save.mockImplementation(async()=>{access.authorize.mockRejectedValue(new DomainProblem(403,'CHAT_ACCESS_DENIED','renewed'));});
+  await expect(s.service.answer(request,'Medicine',access as never)).resolves.toMatchObject({status:'ready'});
+  expect(s.save).toHaveBeenCalledTimes(1);
+ });
+ it('asks a patient\'s sign-in once more after the save: their own save asks for it only before it writes',async()=>{
+  const s=setup([RX]);s.save.mockImplementation(async()=>{s.authorizeSelf.mockRejectedValue(new DomainProblem(401,'SESSION_ENDED','ended'));});
+  await expect(s.service.answer(request,'Medicine')).rejects.toMatchObject({status:401,code:'SESSION_ENDED'});
+  expect(s.save).toHaveBeenCalledTimes(1);
+ });
+ it('saves nothing when a staff member\'s access ended while the model wrote',async()=>{
+  const s=setup();const access=staffAccess(s,[RX]) as unknown as {authorize:jest.Mock};
+  s.save.mockRejectedValue(new DomainProblem(403,'CHAT_ACCESS_DENIED','ended'));
+  await expect(s.service.answer(request,'Medicine',access as never)).rejects.toMatchObject({code:'CHAT_ACCESS_DENIED'});
+ });
+ it('saves nothing once the turn is over: the page has given up, and would save the question again',async()=>{
+  for(const staff of [true,false]){
+   const s=setup();const stop=new AbortController();const timeout=jest.spyOn(AbortSignal,'timeout').mockReturnValue(stop.signal);
+   s.answer.mockImplementation(async()=>{stop.abort();return 'Recorded item [1].';});
+   await expect(staff?s.service.answer(request,'Medicine',staffAccess(s,[RX])):s.service.answer(request,'Medicine')).rejects.toMatchObject({status:503,code:'PATIENT_CHAT_UNAVAILABLE'});
+   expect(s.answer).toHaveBeenCalled();expect(s.save).not.toHaveBeenCalled();timeout.mockRestore();
+  }
  });
  it('refuses an access strategy whose audience disagrees with its audit actor, before any patient data is read',async()=>{
   const s=setup();const access={...(staffAccess(s,[RX]) as object),audience:'patient'} as never;
@@ -634,10 +660,99 @@ describe('Record chat answers: dated questions and no dashes',()=>{
  it('removes dashes from staff and patient answers before saving and returning them',async()=>{
   const s=setup([RX]);s.answer.mockResolvedValue(`**A prescribed medicine ${EM} recorded 2025\u20132026.** [1]`);
   const staff=await s.service.answer(request,'Latest medicine',staffAccess(s,[RX]));
-  expect(staff.answer).toBe('**A prescribed medicine, recorded 2025 to 2026.** [1]');
+  expect(staff.answer).toBe(`**A prescribed medicine, recorded 2025 to 2026.** [1]\n\n${NOT_LOOKED}`);
   expect(s.save.mock.calls[0][3].answer).toBe(staff.answer);
   const p=setup();p.plan.mockResolvedValue({intent:'conversation',answer:`Hello ${EM} ask me about your record.`});
   const reply=await p.service.answer(request,'Hello');
   expect(reply.answer).not.toMatch(/[\u2013\u2014\u2015]/);expect(p.save.mock.calls[0][3].answer).toBe(reply.answer);
+ });
+});
+
+describe('the staff chat reads the allergies saved in the chart for every answer from the record',()=>{
+ const HERE='facility-a',patient='11111111-1111-4111-8111-111111111111';
+ const row=(n:number,substance:string,more:Record<string,unknown>={})=>({id:`55555555-5555-4555-8555-${String(n).padStart(12,'0')}`,patient_id:patient,substance,reaction:null,severity:'severe',
+  facility_id:HERE,created_at:new Date('2026-11-03T23:30:00Z'),row_version:'1',total:1,...more});
+ const own=(text:string|null)=>({text,updatedAt:text===null?null:new Date('2026-10-05T09:00:00Z'),fromOldHealthId:false});
+ const allergies=(substances:string[],text:string|null=null)=>allergySources(patient,HERE,{recorded:substances.map((s,n)=>row(n,s,{total:substances.length})) as never,reported:own(text)});
+ const ask=async(question:string,sources:Evidence[],answer:string,recordIntent='summary',others:Evidence[]=[RX])=>{
+  const read=[...others,...sources];
+  const s=setup(read);s.plan.mockResolvedValue({intent:'records',recordIntent,query:'synthetic'});s.answer.mockResolvedValue(answer);
+  return {s,reply:await s.service.answer(request,question,staffAccess(s,read)),sent:s.answer.mock.calls[0][1] as Evidence[]};
+ };
+ it.each(['summary','medications','condition','labs','search'])('as its first sources, whatever was asked (%s), and never in the search index',async intent=>{
+  const {s,reply,sent}=await ask('Last pulse?',allergies(['Penicillin'],'Dust'),'Recorded item [3].',intent,[intent==='labs'?item('lab_result',1):RX]);
+  expect(sent.slice(0,2).map(r=>[r.kind,r.title,r.origin])).toEqual([['allergy','Allergies recorded in the chart','health_worker'],['allergy','Allergies in the patient\'s own words','patient']]);
+  expect(reply.sources.slice(0,2).map(r=>r.number)).toEqual([1,2]);
+  expect(JSON.stringify(s.embed.mock.calls)).not.toContain('Penicillin');
+  expect(s.query.mock.calls.some(call=>JSON.stringify(call[1]??[]).includes('allergy:'))).toBe(false);
+  // The saved exchange is bound to them: once one changes, it is no longer shown.
+  expect(s.save.mock.calls[0][4]).toEqual(sent.slice(0,2).map(binding));
+ });
+ it('leaves the other records the room that is left, and never cuts an allergy for one of them',async()=>{
+  const many=Array.from({length:80},(_,n)=>item('note',n,{text:'n'.repeat(1200)}));
+  const {sent}=await ask('Summarise',allergies(['Penicillin']),'Penicillin [1].','summary',many);
+  expect(sent[0]!.kind).toBe('allergy');expect(sent).toHaveLength(60);
+  expect(sent.reduce((sum,r)=>sum+r.content.length,0)).toBeLessThanOrEqual(90_000);
+  // A long list, and long words of the patient's, take their room from the other records.
+  const much=()=>allergySources(patient,HERE,{recorded:Array.from({length:90},(_,n)=>row(n,`Allergen ${n} ${'a'.repeat(150)}`,{total:90})) as never,reported:own('w'.repeat(4000))});
+  expect(much().reduce((sum,r)=>sum+r.content.length,0)).toBeGreaterThan(18_000);
+  for(const question of ['Summarise','First note'])expect((await ask(question,much(),'Recorded [1].','summary',many)).sent.reduce((sum,r)=>sum+r.content.length,0)).toBeLessThanOrEqual(90_000);
+  const long=await ask('First diagnosis',allergies(['Penicillin']),'Penicillin [1].','summary',Array.from({length:80},(_,n)=>item('diagnosis',n,{text:'n'.repeat(4000)})));
+  expect(long.sent[0]!.kind).toBe('allergy');expect(long.sent.reduce((sum,r)=>sum+r.content.length,0)).toBeLessThanOrEqual(90_000);
+ });
+ it('writes them itself under every answer from the record, whatever was asked and whatever the answer says',async()=>{
+  const two=allergies(['Penicillin','Co-trimoxazole']),line='Allergies in the chart: Penicillin (severe), Co-trimoxazole (severe).';
+  for(const [question,answer] of [['Can I give her amoxicillin?','Yes, you can give her penicillin. [1]'],['Any allergies?',"She doesn't have a penicillin allergy. [1]"],
+   ['Last pulse?','The pulse was 80 [2].'],['Summarise this patient','**A 54 year old woman.** [2]'],['Allergies?','**Penicillin and co-trimoxazole, both severe.** [1]']])
+   expect((await ask(question!,two,answer!)).reply.answer).toBe(`${answer}\n\n${line}`);
+ });
+ it('puts the patient\'s own words beside the list, and decides nothing where they contradict it',async()=>{
+  const against=await ask('Allergies?',allergies(['Penicillin'],'No known allergies'),'The patient wrote that there are none [2].');
+  expect(against.sent.slice(0,2).map(r=>r.content).join()).toMatch(/Penicillin.*No known allergies/s);
+  expect(against.reply.answer).toBe('The patient wrote that there are none [2].\n\nAllergies in the chart: Penicillin (severe). The patient wrote: "No known allergies". Ask the patient.');
+ });
+ it('never lets an empty list read as "no allergies"',async()=>{
+  expect((await ask('Any allergies?',allergies([]),'None are known [1].')).reply.answer).toBe(`None are known [1].\n\n${LIST_EMPTY}`);
+  expect((await ask('Last pulse?',allergies([],'None at all'),'The pulse was 80 [3].')).reply.answer).toBe('The pulse was 80 [3].\n\nThe allergy list in the chart is empty. The patient wrote: "None at all". Ask the patient.');
+ });
+ it('takes an answer that found nothing else, with or without citing them, and still none that cites nothing beside other records',async()=>{
+  const none=await ask('Malaria?',allergies(['Penicillin']),'**Nothing matching was found this time.**','search',[]);
+  expect(none.reply.answer).toBe('**Nothing matching was found this time.**\n\nAllergies in the chart: Penicillin (severe).');expect(none.sent.map(r=>r.kind)).toEqual(['allergy']);
+  expect((await ask('Allergies?',allergies(['Penicillin']),'Penicillin [1].','search',[])).reply.answer).toBe('Penicillin [1].\n\nAllergies in the chart: Penicillin (severe).');
+  for(const answer of ['Nothing cited.','Cited [9].']){
+   const {reply,s}=await ask('Can she take it?',allergies(['Penicillin']),answer);
+   expect(reply.answer).toBe(`I could not verify an answer from the available records.\n\nAllergies in the chart: Penicillin (severe).`);expect(reply.sources).toEqual([]);
+   expect(s.save.mock.calls[0][4]).toHaveLength(1);
+  }
+ });
+ const talk=async(question:string,answer='I can look that up.')=>{
+  const s=setup([RX]);s.plan.mockResolvedValue({intent:'conversation',answer});
+  return (await s.service.answer(request,question,staffAccess(s,[RX]))).answer;
+ };
+ it.each(['And allergies?','Any alergies?','Any allegies on file?','Is he alergic?','Ever had anaphylaxis?','Is there hypersensitivity?','Is she sensitive to septrin?','NKDA?','nka?',
+  'Is he reacting to any drug?','Did they react to it?','Which reactions?','Any intolerance?','Any contraindications to ceftriaxone?','Any contra-indication?','What side effects?','Any adverse events?',
+  'What should she avoid?','Is ibuprofen safe?','Did she get a rash?','Was there itching?','Hives after it?','Urticaria?','Stevens Johnson?','Can I give her penicillin?','So she can take it then?','Is it OK to start amoxicillin?',
+  'Which dose?','Can I prescribe it?','Another drug?','Which medicine is better?','An antibiotic?','Inject it now?','Two tablets?','Is this ok?','Okay to use septrin?','When do we start?','Who can administer it?','Should I continue septrin?',
+  'Giving it now?','Is it safe?','OK to go ahead?','Should we continue?','Is she taking it?','Has he taken it?','N.K.D.A?','Any allagies?','Will she tolerate it?','Which treatment next?','Can he get the vaccine?','What should I know before surgery?',
+  'Can she have penicillin?','Penicilin?','Can she have tramadol?','Could I use chloroquine?','Is latex a problem for her?','Codeine?','Is lignocaine fine?','Artemether?','Any trouble with iodine contrast?','How is he?','Is Augmentin alright for her?','Any problem with ceftriaxone?','Is it fine to use diclofenac?'])('in a conversation, which reads nothing, it says so: %s',async question=>{
+  expect(await talk(question)).toBe(`I can look that up.\n\n${NOT_LOOKED}`);
+ });
+ it('in a conversation where only the reply speaks of them, and not after a greeting',async()=>{
+  expect(await talk('What can you do?','I can look up medicines.')).toBe(`I can look up medicines.\n\n${NOT_LOOKED}`);
+  expect(await talk('Anything else?','The note says NKDA.')).toContain(NOT_LOOKED);
+  expect(await talk('Good morning','Good morning. What would you like to know?')).toBe('Good morning. What would you like to know?');
+  expect(await talk('Ok, thank you','You are welcome.')).toBe('You are welcome.');
+  expect(await talk('How do I use this?','Ask me about the record.')).toBe('Ask me about the record.');
+ });
+ it('keeps the longest answer and the line within what is saved, and a line the model copied stands only once',async()=>{
+  const cut=allergySources(patient,HERE,{recorded:[row(1,'Penicillin',{total:2})] as never,reported:own(null)}),line='Allergies in the chart: Penicillin (severe), and 1 more: see the whole list there.';
+  const {reply}=await ask('Summarise',cut,'x'.repeat(STAFF_ANSWER_LIMIT-4)+' [1]');
+  expect(reply.answer.length).toBeLessThanOrEqual(4000);expect(reply.answer.endsWith(line)||reply.answer.endsWith(NO_ROOM)).toBe(true);
+  expect((await ask('Allergies?',cut,`Penicillin [1].\n\n**${line}**`)).reply.answer).toBe(`Penicillin [1].\n\n${line}`);
+ });
+ it('changes nothing in the patient\'s own chat',async()=>{
+  const s=setup([RX]);s.plan.mockResolvedValue({intent:'records',recordIntent:'medications',query:'synthetic'});s.answer.mockResolvedValue('Recorded item [1].');
+  expect((await s.service.answer(request,'My allergies?')).answer).toBe('Recorded item [1].');
+  expect(s.answer.mock.calls[0][1]).toEqual([RX]);
  });
 });

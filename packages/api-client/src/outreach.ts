@@ -22,8 +22,8 @@ export interface OutreachClientOptions {
  */
 export const OUTREACH_HEALTH_ID_CREATE_UNVERIFIED_BROWSER_TIMEOUT_MS = 45_000;
 
-/** How a Health ID created at outreach was created (0120). */
-export type OutreachHealthIdStatus = 'verified' | 'unclaimed';
+/** How a Health ID created at outreach was created (0120; 'made', for a person under 18, since 0181). */
+export type OutreachHealthIdStatus = 'verified' | 'unclaimed' | 'made';
 
 export interface OutreachRegistrationCase {
   id: string;
@@ -50,7 +50,8 @@ export interface OutreachRegistrationCase {
   /**
    * How that Health ID was created (0120): 'verified' (the person proved an
    * email; 0119), 'unclaimed' (no contact; nobody can sign in until it is
-   * claimed), or null when there is none; absent before 0120.
+   * claimed), 'made' (no contact and no claim code, for a person under 18;
+   * 0181), or null when there is none; absent before 0120.
    */
   healthIdStatus?: OutreachHealthIdStatus | null;
   rowVersion: number;
@@ -79,12 +80,13 @@ export interface OutreachHealthIdCreated {
 /**
  * 201 from POST .../health-id/create-unverified (0120): a Health ID with no
  * account and its one-time claim code. The claim code is answered only here,
- * once: print it on the person's slip. Never store or log it.
+ * once: print it on the person's slip. Never store or log it. For a person
+ * under 18 there is no claim code: both are null (0181).
  */
 export interface OutreachHealthIdCreatedUnverified {
   healthId: string;
-  claimCode: string;
-  claimExpiresAt: string;
+  claimCode: string | null;
+  claimExpiresAt: string | null;
   registration: OutreachRegistrationCase;
 }
 
@@ -298,6 +300,14 @@ export interface OutreachSensitiveFollowUpList {
   nextCursor?: string;
 }
 
+/** A correction of a registration's age (0180); guardianName as at registration, for somebody who turns out to be under 18. */
+export interface CorrectOutreachRegistrationAge {
+  ageYears: number;
+  /** The age the page showed. 409 OUTREACH_AGE_CHANGED when the saved one is another; details.ageYears is the saved one. */
+  expectedAgeYears: number;
+  guardianName?: string;
+}
+
 export interface LinkOutreachExistingPatient {
   canonicalPatientId: string;
   expectedVersion: number;
@@ -307,7 +317,8 @@ export interface LinkOutreachExistingPatient {
 /** A problem's details (plain values only). */
 export interface OutreachProblemDetails {
   readonly test?: OutreachSensitiveTestCode;
-  readonly field?: OutreachSensitiveTestField;
+  /** An OUTREACH_CAMPAIGN_ENDED refusal of the health checks names one of theirs, such as `pulseBpm` (§48.9). */
+  readonly field?: OutreachSensitiveTestField | Extract<keyof SaveOutreachRegistrationScreening, string>;
   readonly [key: string]: string | number | boolean | null | undefined;
 }
 
@@ -362,6 +373,14 @@ export class OutreachApiClient {
     idempotencyKey: string, signal?: AbortSignal) {
     return this.request<OutreachRegistrationCase>('/api/v1/outreach/registration-cases',
       'POST', input, context, idempotencyKey, signal);
+  }
+
+  /** Corrects a registration's age (0180) and answers the registration; the age that is saved already changes nothing. */
+  correctRegistrationAge(caseId: string, input: CorrectOutreachRegistrationAge, context: OutreachRequestContext,
+    idempotencyKey: string, signal?: AbortSignal) {
+    return this.request<OutreachRegistrationCase>(
+      `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/age`,
+      'PATCH', input, context, idempotencyKey, signal);
   }
 
   linkExistingPatient(caseId: string, input: LinkOutreachExistingPatient,
@@ -473,7 +492,7 @@ export class OutreachApiClient {
     return this.request<void>('/api/v1/outreach/registration-cases/exports', 'POST', input, context, undefined, signal);
   }
 
-  private async request<Result>(path: string, method: 'GET' | 'POST' | 'PUT', body: unknown,
+  private async request<Result>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH', body: unknown,
     context: OutreachRequestContext, idempotencyKey?: string,
     signal?: AbortSignal, ifMatch?: string, retry = true, timeoutMs?: number): Promise<Result> {
     // A Health ID code is never resent by a retry: each start emails a new code.

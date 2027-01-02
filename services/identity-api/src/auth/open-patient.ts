@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { isDatabaseError } from '../patient-safety/database-error';
+import { StartRefused } from '../common/start-refusal';
 
 /**
  * The patient a staff sign-in has open, kept across a reload (SX-8, 0140;
@@ -132,7 +133,7 @@ export class OpenPatientStartupCheck implements OnModuleInit {
         // No SQL diagnostics or identifiers may enter service logs.
         this.logger.warn({ event: 'auth.open_patient.startup_check_unavailable', attempt });
         if (attempt >= OPEN_PATIENT_STARTUP_ATTEMPTS) {
-          throw new Error(`STAFF_OPEN_PATIENT_ENABLED is true, but whether ${OPEN_PATIENT_TABLE} and its grants are `
+          throw new StartRefused(`STAFF_OPEN_PATIENT_ENABLED is true, but whether ${OPEN_PATIENT_TABLE} and its grants are `
             + `there could not be read after ${OPEN_PATIENT_STARTUP_ATTEMPTS} attempts: Identity does not start `
             + 'without that answer');
         }
@@ -140,16 +141,16 @@ export class OpenPatientStartupCheck implements OnModuleInit {
       }
     }
     if (row.present !== true) {
-      throw new Error(`STAFF_OPEN_PATIENT_ENABLED is true, but ${OPEN_PATIENT_TABLE} does not exist: `
+      throw new StartRefused(`STAFF_OPEN_PATIENT_ENABLED is true, but ${OPEN_PATIENT_TABLE} does not exist: `
         + 'apply migration 0140 first, or set STAFF_OPEN_PATIENT_ENABLED=false');
     }
     const missing = PRIVILEGES.filter(([, column]) => row?.[column] !== true).map(([privilege]) => privilege);
     if (missing.length > 0) {
-      throw new Error(`STAFF_OPEN_PATIENT_ENABLED is true, but the Identity runtime lacks ${missing.join(', ')} `
+      throw new StartRefused(`STAFF_OPEN_PATIENT_ENABLED is true, but the Identity runtime lacks ${missing.join(', ')} `
         + `on ${OPEN_PATIENT_TABLE}: apply migration 0140's grants, or set STAFF_OPEN_PATIENT_ENABLED=false`);
     }
     if (row.can_check_patient !== true) {
-      throw new Error(`STAFF_OPEN_PATIENT_ENABLED is true, but the Identity runtime cannot execute `
+      throw new StartRefused(`STAFF_OPEN_PATIENT_ENABLED is true, but the Identity runtime cannot execute `
         + `${OPEN_PATIENT_TARGET_FUNCTION}: apply migration 0140 and its grants, or set STAFF_OPEN_PATIENT_ENABLED=false`);
     }
   }

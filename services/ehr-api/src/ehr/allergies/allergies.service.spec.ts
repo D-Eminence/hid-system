@@ -6,7 +6,7 @@ import { OrderStatus } from '../shared/clinical.dto';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { AllergiesService } from './allergies.service';
 import { matchAllergies } from './allergy-match';
-import { warningToken } from './allergy-reader';
+import { emergencyAllergies, patientReportedAllergies, CHAT_ALLERGIES_SQL, PATIENT_OWN_ALLERGIES_SQL, warningToken } from './allergy-reader';
 import { requireAllergyReadAccess } from './prescription-allergy-gate';
 
 const patientId = '123e4567-e89b-42d3-a456-426614174001';
@@ -46,7 +46,13 @@ function fakeClient(answers: [RegExp, unknown[]][]) {
   const calls: { sql: string; values: unknown[] }[] = [];
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
-    const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]]]
+    // ID-8b, Q1: a named correction first finds its row's patient through the chart's record ids; here,
+    // always the chart patient's own row.
+    const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]],
+      // The patient's own allergies: always one row, here of a patient who reported nothing.
+      [/patient_reported_health_profiles/, [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]] as
+        [RegExp, unknown[]],
+      [/^select patient_id::text as "patientId" from ehr\./, [{ patientId }]] as [RegExp, unknown[]]]
       .find(([pattern]) => pattern.test(sql));
     return { rows: answer ? answer[1] : [], rowCount: answer ? answer[1].length : 0 };
   });
@@ -72,7 +78,7 @@ describe('AllergiesService (0117)', () => {
   it('lists recorded and patient-reported allergies apart, and says which were recorded here', async () => {
     const { client } = fakeClient([
       [/from ehr\.recorded_allergies/, [allergyRow(), allergyRow({ id: 'x', facilityId: otherFacilityId })]],
-      [/patient_reported_health_profiles/, [{ allergies: 'Peanuts', updated_at: new Date('2026-11-01T00:00:00Z') }]],
+      [/patient_reported_health_profiles/, [{ allergies: 'Peanuts', updated_at: new Date('2026-11-01T00:00:00Z'), old_health_id: false, readable: true }]],
     ]);
     const repository = repositoryWith(client);
     const result = await new AllergiesService(repository as never).list(context, patientId, false);
@@ -152,7 +158,7 @@ describe('AllergiesService (0117)', () => {
   it('checks a medicine against recorded and patient-reported allergies, counting matches only in the audit', async () => {
     const { client } = fakeClient([
       [/from ehr\.recorded_allergies/, [{ id: allergyId, substance: 'Penicillin', reaction: 'Hives', severity: 'severe' }]],
-      [/patient_reported_health_profiles/, [{ allergies: 'sulfa drugs', updated_at: null }]],
+      [/patient_reported_health_profiles/, [{ allergies: 'sulfa drugs', updated_at: null, old_health_id: false, readable: true }]],
     ]);
     const repository = repositoryWith(client);
     let details: unknown;
@@ -204,7 +210,7 @@ describe('PrescriptionsService allergy check at create (0117)', () => {
       [/insert into ehr\.prescriptions/, [prescriptionRow]],
       [/insert into ehr\.prescription_allergy_acknowledgements/, [{}]],
       [/from ehr\.recorded_allergies/, recorded],
-      [/patient_reported_health_profiles/, reported === null ? [] : [{ allergies: reported, updated_at: null }]],
+      [/patient_reported_health_profiles/, [{ allergies: reported, updated_at: null, old_health_id: false, readable: true }]],
     ]);
     const repository = repositoryWith(fake.client);
     const service = new PrescriptionsService(repository as never, {} as never, noRoutes as never);
@@ -305,6 +311,20 @@ describe('PrescriptionsService allergy check at create (0117)', () => {
       'Tolerated amoxicillin last year; monitoring', [allergyId], true, 'create', ['penicillin']]);
   });
 
+  it('covers every term with the reason, in more rows where one row can\'t name them all (50)', async () => {
+    const terms = Array.from({ length: 60 }, (_, index) => `amoxicillin note ${index + 1}`);
+    const { service, calls, repository } = setup([], terms.join('; '));
+    const { warningToken: shown, matches } = await new AllergiesService(repository as never)
+      .check(context, patientId, { medicationDisplay: input.medicationDisplay });
+    expect(matches).toHaveLength(60);
+    await service.create(context, patientId, encounterId,
+      { ...input, allergyAcknowledgement: { reason: 'Tolerated amoxicillin last year; monitoring', warningToken: shown } }, 'key-12345678');
+    const rows = calls.filter((call) => /insert into ehr\.prescription_allergy_acknowledgements/.test(call.sql));
+    expect(rows.map((row) => row.values?.[9])).toEqual([terms.slice(0, 50), terms.slice(50)]);
+    expect(rows.map((row) => row.values?.slice(5, 8))).toEqual([['Tolerated amoxicillin last year; monitoring', [], true],
+      ['Tolerated amoxicillin last year; monitoring', [], true]]);
+  });
+
   it('marks a create that went ahead after a warning in the audit, with counts and flags only', async () => {
     const { service, repository } = setup([{ id: allergyId, substance: 'Penicillin', reaction: null, severity: 'severe' }],
       'penicillin');
@@ -361,7 +381,7 @@ describe('PrescriptionsService allergy check on Activate and Resume (0117)', () 
       [/insert into ehr\.prescription_allergy_acknowledgements/, [{}]],
       [/from ehr\.prescription_allergy_acknowledgements/, stored],
       [/from ehr\.recorded_allergies/, []],
-      [/patient_reported_health_profiles/, [{ allergies: reported, updated_at: null }]],
+      [/patient_reported_health_profiles/, [{ allergies: reported, updated_at: null, old_health_id: false, readable: true }]],
     ]);
     const repository = repositoryWith(fake.client);
     repository.run.mockImplementation(async (_c, _p, _a, _e, operation) => operation(fake.client));
@@ -559,7 +579,9 @@ describe('an allergy marked entered in error, across facilities and beside an ac
         return { rows: [{ ...row }], rowCount: 1 };
       }
       if (/from ehr\.recorded_allergies/.test(sql)) {
-        const byId = /where id = \$1 and patient_id = \$2/.test(sql);
+        // By id: on the row's own patient (the lock) or, ID-8b, through the chart's record ids (here the chart alone).
+        const byId = /where id = \$1 and patient_id = (\$2|any\(\(select identity\.patient_record_ids\(\$2::uuid\)\)::uuid\[\]\))/
+          .test(sql);
         const activeOnly = /status = 'active'/.test(sql);
         const found = rows.filter((row) => (byId ? row.id === values[0] && row.patientId === values[1]
           : row.patientId === values[0]) && (!activeOnly || row.status === 'active'));
@@ -569,6 +591,9 @@ describe('an allergy marked entered in error, across facilities and beside an ac
       }
       if (/insert into ehr\.prescriptions/.test(sql)) return { rows: [prescriptionRow], rowCount: 1 };
       if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: true }], rowCount: 1 };
+      if (/patient_reported_health_profiles/.test(sql)) {
+        return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }], rowCount: 1 };
+      }
       return { rows: [], rowCount: 0 };
     });
     return { client: { query }, calls };
@@ -639,8 +664,136 @@ describe('an allergy marked entered in error, across facilities and beside an ac
       join(__dirname, '../../../test/database/recorded-allergies-entered-in-error.integration.sql'), 'utf8');
     const suiteRead = /create function pg_temp\.allergies_for_check\(uuid\)[\s\S]*?as \$\$([\s\S]*?)\$\$/
       .exec(suite)?.[1];
-    expect(words(suiteRead ?? 'pg_temp.allergies_for_check is missing'))
-      .toBe(words(sent?.sql ?? 'no allergy read was sent'));
+    // ID-8b: the read also reaches a record linked by a merge (identity.patient_record_ids, which the merge-link
+    // suite tests). Word for word apart from that one filter, whichever of the two forms the suite holds.
+    const unlinked = (text: string) => words(text).replace(
+      'patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])', 'patient_id = $1');
+    expect(sent?.sql).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
+    expect(unlinked(suiteRead ?? 'pg_temp.allergies_for_check is missing'))
+      .toBe(unlinked(sent?.sql ?? 'no allergy read was sent'));
+  });
+});
+
+describe('the patient\'s own allergies until their first save: what their old Health ID kept (0062)', () => {
+  const kept = new Date('2025-03-02T10:00:00Z');
+  const own = (allergies: string | null, oldHealthId: boolean): [RegExp, unknown[]] =>
+    [/imported_patient_health_profiles/, [{ allergies, updated_at: kept, old_health_id: oldHealthId, readable: true }]];
+  const old = (allergies: string | null) => own(allergies, true);
+  const services = (...answers: [RegExp, unknown[]][]) => {
+    const fake = fakeClient(answers);
+    return { ...fake, allergies: new AllergiesService(repositoryWith(fake.client) as never) };
+  };
+
+  it('answers them word for word in the list and the emergency read, also where the check knows no such medicine', async () => {
+    const words = 'Groundnuts (lips swell)\nAgbo from the market';
+    const { client, allergies } = services(old(words));
+    const listed = await allergies.list(context, patientId, false);
+    expect(listed).toEqual({ recorded: [], patientReported: { allergies: words, updatedAt: kept, fromOldHealthId: true } });
+    const emergency = await emergencyAllergies(client as never, patientId, facilityId);
+    expect(emergency.patientReported)
+      .toEqual({ source: 'patient_reported', allergies: words, updatedAt: kept, fromOldHealthId: true });
+    const check = await allergies.check(context, patientId, { medicationDisplay: 'Amoxicillin 500 mg' });
+    expect(check.matches).toEqual([]);
+  });
+
+  it('answers a text longer than a patient can type here whole, and checks all of it', async () => {
+    const words = `${'Itching after a long walk in the sun. '.repeat(40)}Also Septrin`;
+    const { allergies } = services(old(words));
+    expect(words.length).toBeGreaterThan(1000);
+    expect((await allergies.list(context, patientId, false)).patientReported.allergies).toBe(words);
+    const check = await allergies.check(context, patientId, { medicationDisplay: 'Co-trimoxazole 480 mg' });
+    expect(check.acknowledgementRequired).toBe(true);
+  });
+
+  it('warns at prescribing as for the patient\'s own text, and says that it comes from the old Health ID', async () => {
+    const check = async (answer: [RegExp, unknown[]]) => (await services(answer).allergies
+      .check(context, patientId, { medicationDisplay: 'Co-trimoxazole 480 mg' }));
+    const fromOld = await check(old('Septrin; groundnuts'));
+    expect(fromOld.acknowledgementRequired).toBe(true);
+    expect(fromOld.matches).toEqual([expect.objectContaining({ source: 'patient_reported', substance: 'Septrin',
+      message: expect.stringMatching(/Kept from the patient's old Health ID, not checked by a clinician\.$/) })]);
+    const saved = await check(own('Septrin; groundnuts', false));
+    expect(saved.matches).toEqual([expect.objectContaining({ source: 'patient_reported', substance: 'Septrin',
+      message: expect.stringMatching(/Entered by the patient in their Health ID portal, not checked by a clinician\.$/) })]);
+  });
+
+  it('keeps a reason given for the old text while the patient saves the same allergy, and asks again when it changed', async () => {
+    // The doctor is shown the warning on the old text; the patient saves for the first time; the doctor sends the reason.
+    const { warningToken: shown } = await services(old('Septrin')).allergies
+      .check(context, patientId, { medicationDisplay: 'Co-trimoxazole 480 mg' });
+    const create = (saved: string | null) => {
+      const { client } = fakeClient([own(saved, false),
+        [/insert into ehr\.prescriptions/, [{ id: '123e4567-e89b-42d3-a456-426614174020', encounterId, patientId, facilityId }]]]);
+      const service = new PrescriptionsService(repositoryWith(client) as never, {} as never,
+        { summaries: async () => new Map(), summary: async () => null, crossFacilityOrdersEnabled: async () => false } as never);
+      return service.create(context, patientId, encounterId, { medicationDisplay: 'Co-trimoxazole 480 mg',
+        frequency: 'Twice daily', instructions: 'After food', status: OrderStatus.Active,
+        allergyAcknowledgement: { reason: 'Tolerated it last year; observe', warningToken: shown } }, 'key-12345678');
+    };
+    await expect(create('septrin')).resolves.toBeDefined();
+    await expect(create('Septrin made my face swell')).rejects.toMatchObject({ status: 409, code: 'ALLERGY_ACKNOWLEDGEMENT_REQUIRED' });
+    await expect(create(null)).resolves.toBeDefined();
+  });
+
+  it.each([null, '', '  \n ', '-', '?', 'None', 'none.', 'NIL', 'NKDA', 'N/A', 'No known allergy', 'Nothing',
+    'No  known allergies', 'Allergies: none', 'No known food or drug allergies'])(
+    'reads an old %j as nothing reported, never as "no known allergies"', async (text) => {
+      const { client, allergies } = services(old(text));
+      expect((await allergies.list(context, patientId, false)).patientReported)
+        .toEqual({ allergies: null, updatedAt: null, fromOldHealthId: false });
+      expect((await emergencyAllergies(client as never, patientId, facilityId)).patientReported)
+        .toEqual({ source: 'patient_reported', allergies: null, updatedAt: null, fromOldHealthId: false });
+    });
+
+  it.each(['None at first, now penicillin', 'Food allergies - NKDA', 'Food allergy na', 'Unknown', '[ ] No known allergies'])(
+    'keeps an old %j whole: it names an allergy, or may', async (text) => {
+      const { client } = services(old(text));
+      expect((await patientReportedAllergies(client as never, patientId)).text).toBe(text);
+    });
+
+  it('leaves the patient\'s own saved "None" as they wrote it', async () => {
+    const { client } = services(own('None', false));
+    expect(await patientReportedAllergies(client as never, patientId))
+      .toEqual({ text: 'None', updatedAt: kept, fromOldHealthId: false });
+  });
+
+  it('fails the list, the emergency read and the check when the texts can\'t be read, never answering "nothing reported"', async () => {
+    const { client } = fakeClient([]);
+    const query = client.query;
+    const failing = { query: jest.fn(async (sql: string, values?: unknown[]) => {
+      if (sql === PATIENT_OWN_ALLERGIES_SQL) throw new Error('permission denied for table imported_patient_health_profiles');
+      return query(sql, values);
+    }) };
+    const allergies = new AllergiesService(repositoryWith(failing) as never);
+    await expect(allergies.list(context, patientId, false)).rejects.toThrow('permission denied');
+    await expect(allergies.check(context, patientId, { medicationDisplay: 'Amoxicillin' })).rejects.toThrow('permission denied');
+    await expect(emergencyAllergies(failing as never, patientId, facilityId)).rejects.toThrow('permission denied');
+  });
+
+  it.each([[[{ allergies: null, updated_at: null, old_health_id: null, readable: false }]],
+    [[{ allergies: null, updated_at: null, old_health_id: null, readable: null }]], [[]]])(
+    'refuses with 403 when row-level security hides the records (access ended meanwhile): %j', async (rows) => {
+      const { client, allergies } = services([/imported_patient_health_profiles/, rows]);
+      const refused = { status: 403, code: 'CONSENT_REQUIRED' };
+      await expect(allergies.list(context, patientId, false)).rejects.toMatchObject(refused);
+      await expect(allergies.check(context, patientId, { medicationDisplay: 'Amoxicillin' })).rejects.toMatchObject(refused);
+      await expect(emergencyAllergies(client as never, patientId, facilityId)).rejects.toMatchObject(refused);
+    });
+
+  it('reads both texts in one statement, for the chart patient alone (one snapshot: a first save can\'t fall between)', async () => {
+    const { client, calls } = services(old('Septrin'));
+    await patientReportedAllergies(client as never, patientId);
+    expect(calls).toEqual([{ sql: PATIENT_OWN_ALLERGIES_SQL, values: [patientId] }]);
+  });
+
+  it('runs, in the database suite, the read the services send, word for word', () => {
+    const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+    const suite = readFileSync(join(__dirname, '../../../test/database/recorded-allergies.integration.sql'), 'utf8');
+    const suiteRead = /create function pg_temp\.patient_own_allergies\(uuid\)[\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1];
+    expect(words(suiteRead ?? 'pg_temp.patient_own_allergies is missing')).toBe(words(PATIENT_OWN_ALLERGIES_SQL));
+    // The staff record chat's read of the allergies saved in the chart (Q360), in the same suite.
+    const chatRead = /create function pg_temp\.chat_allergies\(uuid\)[\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1];
+    expect(words(chatRead ?? 'pg_temp.chat_allergies is missing')).toBe(words(CHAT_ALLERGIES_SQL));
   });
 });
 

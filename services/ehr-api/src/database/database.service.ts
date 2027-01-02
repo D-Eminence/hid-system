@@ -1,7 +1,10 @@
 import { Injectable, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { failureOf } from '../common/broken-requests';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
+import { forgetPatientRecordLink, PATIENT_RECORD_IDS_PRESENT_SQL,
+  rememberPatientRecordLink } from '../ehr/shared/patient-record-ids';
 
 /**
  * 0133 D13 and D14 (owner's Q120 B and Q121 A): a staff session that sets
@@ -28,9 +31,24 @@ export const OWN_FACILITY_WORK = '0133';
  */
 export const VITALS_STATUS_AWARE = '0142';
 
+/*
+ * ID-8b (0175): the opening statement of withTransaction's staff
+ * transactions also answers whether the database has
+ * identity.patient_record_ids (to_regprocedure, as ehr-api asks for its other
+ * optional functions), at no extra round trip. The clinical reads go through
+ * a record linked by a merge only where it does; on a schema without 0175 they
+ * read the chart patient alone (ehr/shared/patient-record-ids.ts). The answer
+ * holds for that transaction only and is forgotten when its client goes back.
+ */
+
 export interface TransactionOptions {
   readOnly?: boolean;
   isolationLevel?: 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+  /**
+   * Run a transaction that PostgreSQL cancels again (CANCELLED_ATTEMPTS in all), as a SERIALIZABLE one
+   * always is. Only for an operation that does nothing outside the database.
+   */
+  repeatWhenCancelled?: boolean;
 }
 
 /** Who a staff transaction runs as (withStaffTransaction): no patient, no purpose of use. */
@@ -45,6 +63,22 @@ export interface StaffTransactionContext {
 export const SERIALIZABLE_ATTEMPTS = 12;
 
 /**
+ * The same for a REPEATABLE READ transaction. PostgreSQL cancels one when a row it locks was changed after its first
+ * read. The audit row locks the rows that it refers to (KEY SHARE): the patient's, the account's, the membership's, the
+ * facility's and its organization's. So a change of one of them that another session made under FOR UPDATE is enough.
+ * The next attempt starts after that change.
+ */
+export const REPEATABLE_READ_ATTEMPTS = 3;
+
+const ATTEMPTS = { 'READ COMMITTED': 1, 'REPEATABLE READ': REPEATABLE_READ_ATTEMPTS, SERIALIZABLE: SERIALIZABLE_ATTEMPTS };
+
+/**
+ * How many times a transaction with repeatWhenCancelled is run in all. PostgreSQL waits a second before
+ * it cancels one of two transactions that wait for each other, so three attempts stay far below the limits.
+ */
+export const CANCELLED_ATTEMPTS = 3;
+
+/**
  * The pause before attempt `attempt + 1`: a random time within a window that doubles from 20 ms
  * up to 1000 ms, so transactions that cancelled each other commit in turn (as pharmacy-api).
  */
@@ -52,10 +86,13 @@ export function retryDelayMs(attempt: number, random: () => number = Math.random
   return Math.floor(random() * Math.min(1000, 20 * 2 ** (attempt - 1)));
 }
 
-/** A serialization failure (40001) or a deadlock (40P01): PostgreSQL cancelled the transaction. */
+/**
+ * A serialization failure (40001) or a deadlock (40P01): PostgreSQL cancelled the transaction. Also
+ * an answer an operation made of one, when it names the database's error as its `cause`.
+ */
 export function isSerializationConflict(error: unknown): boolean {
-  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
-  return code === '40001' || code === '40P01';
+  const codeOf = (value: unknown) => (typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined);
+  return [error, error instanceof Error ? error.cause : undefined].some((value) => ['40001', '40P01'].includes(codeOf(value) as string));
 }
 
 @Injectable()
@@ -94,18 +131,23 @@ export class DatabaseService implements OnApplicationShutdown {
   }
 
   /**
-   * Runs the operation in one transaction with the request context. A SERIALIZABLE transaction
-   * that PostgreSQL cancels to keep concurrent ones serializable (40001, 40P01) is run again from
-   * the start, up to SERIALIZABLE_ATTEMPTS in all; any other transaction or error is not retried.
-   * The operation must therefore do nothing outside the database (the order route send, its one
-   * SERIALIZABLE caller, does not).
+   * Runs the operation in one transaction with the request context. A SERIALIZABLE or REPEATABLE
+   * READ transaction that PostgreSQL cancels to keep it isolated from concurrent ones (40001,
+   * 40P01) is run again from the start, up to SERIALIZABLE_ATTEMPTS or REPEATABLE_READ_ATTEMPTS in
+   * all. So is a READ COMMITTED one with repeatWhenCancelled, up to CANCELLED_ATTEMPTS (two saves
+   * for the same patient that wait for each other's rows, 40P01). Any other transaction or error is
+   * not retried. The operation must therefore do nothing outside the database and keep nothing of
+   * an attempt that was cancelled (the order route send, the one SERIALIZABLE caller, and the chart
+   * summary, the one REPEATABLE READ caller, do neither).
    */
   async withTransaction<Result>(
     context: DataAccessContext,
     operation: (client: PoolClient) => Promise<Result>,
     options: TransactionOptions = {},
   ): Promise<Result> {
-    const attempts = options.isolationLevel === 'SERIALIZABLE' ? SERIALIZABLE_ATTEMPTS : 1;
+    const isolationLevel = options.isolationLevel ?? 'READ COMMITTED';
+    const attempts = isolationLevel === 'READ COMMITTED' && options.repeatWhenCancelled ? CANCELLED_ATTEMPTS
+      : ATTEMPTS[isolationLevel];
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await this.transaction(context, operation, options);
@@ -116,7 +158,7 @@ export class DatabaseService implements OnApplicationShutdown {
     }
   }
 
-  /** Waits before the next attempt of a cancelled SERIALIZABLE transaction. */
+  /** Waits before the next attempt of a cancelled transaction. */
   protected async pauseBeforeRetry(attempt: number): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, retryDelayMs(attempt)));
   }
@@ -127,12 +169,13 @@ export class DatabaseService implements OnApplicationShutdown {
     options: TransactionOptions,
   ): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       const isolationLevel = options.isolationLevel ?? 'READ COMMITTED';
       await client.query(`SET TRANSACTION ISOLATION LEVEL ${isolationLevel}`);
       if (options.readOnly) await client.query('SET TRANSACTION READ ONLY');
-      await client.query(
+      const opened = await client.query<{ patientRecordLink?: boolean | null }>(
         `select
            set_config('app.actor_subject', $1, true),
            set_config('app.facility_id', $2, true),
@@ -140,7 +183,8 @@ export class DatabaseService implements OnApplicationShutdown {
            set_config('app.membership_id', $4, true),
            set_config('app.purpose_of_use', $5, true),
            set_config('app.own_facility_work', $6, true),
-           set_config('app.vitals_status', $7, true)`,
+           set_config('app.vitals_status', $7, true),
+           ${PATIENT_RECORD_IDS_PRESENT_SQL} as "patientRecordLink"`,
         [
           context.actor.subject,
           context.facilityId,
@@ -151,14 +195,16 @@ export class DatabaseService implements OnApplicationShutdown {
           VITALS_STATUS_AWARE,
         ],
       );
+      rememberPatientRecordLink(client, opened?.rows?.[0]?.patientRecordLink === true);
       const result = await operation(client);
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
     } finally {
-      client.release();
+      forgetPatientRecordLink(client);
+      client.release(unusable);
     }
   }
 
@@ -177,6 +223,7 @@ export class DatabaseService implements OnApplicationShutdown {
     options: { readOnly?: boolean } = {},
   ): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       if (options.readOnly) await client.query('SET TRANSACTION READ ONLY');
@@ -192,10 +239,10 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
     } finally {
-      client.release();
+      client.release(unusable);
     }
   }
 
@@ -204,6 +251,7 @@ export class DatabaseService implements OnApplicationShutdown {
     operation: (client: PoolClient) => Promise<Result>,
   ): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       await client.query(
@@ -216,10 +264,10 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
     } finally {
-      client.release();
+      client.release(unusable);
     }
   }
 
@@ -231,6 +279,7 @@ export class DatabaseService implements OnApplicationShutdown {
     if (!Number.isFinite(Date.parse(context.expiresAt)) || Date.parse(context.expiresAt) <= Date.now()
       || Date.parse(context.expiresAt) > Date.now() + 60_000) throw new Error('Patient authorization is stale');
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       await client.query(`select set_config('app.actor_subject',$1,true),
@@ -243,9 +292,9 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release(); }
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
+    } finally { client.release(unusable); }
   }
 
   async withWorkloadTransaction<Result>(
@@ -257,6 +306,7 @@ export class DatabaseService implements OnApplicationShutdown {
       throw new ServiceUnavailableException('The isolated workload database role is not configured');
     }
     const client = await this.workloadPool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       await client.query(
@@ -269,10 +319,10 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
+      throw failureOf(error);
     } finally {
-      client.release();
+      client.release(unusable);
     }
   }
 
@@ -298,13 +348,22 @@ export class DatabaseService implements OnApplicationShutdown {
       query_timeout: 20_000,
       ...config,
     });
-    pool.on('error', (error) => {
-      // Never log driver messages: they may contain SQL, identifiers, hosts, or PHI.
-      const code = typeof (error as Error & { code?: unknown }).code === 'string'
-        ? (error as Error & { code: string }).code
-        : 'unknown';
-      process.stderr.write(`PostgreSQL pool failure (${config.application_name ?? 'hid'}, code=${code})\n`);
+    // The pool listens to a client only while it is idle, so each client has its own listener for as long as it is
+    // open. One lost connection can raise more than one error; it is logged once.
+    pool.on('connect', (client) => {
+      let logged = false;
+      client.on('error', (error) => {
+        if (logged) return;
+        logged = true;
+        // Never log driver messages: they may contain SQL, identifiers, hosts, or PHI.
+        const code = typeof (error as Error & { code?: unknown }).code === 'string'
+          ? (error as Error & { code: string }).code
+          : 'unknown';
+        process.stderr.write(`PostgreSQL pool failure (${config.application_name ?? 'hid'}, code=${code})\n`);
+      });
     });
+    // The pool raises an idle client's error again, after the client's own listener has it.
+    pool.on('error', () => undefined);
     return pool;
   }
 }

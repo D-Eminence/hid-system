@@ -465,6 +465,45 @@ export function withOrderRoute<Row extends { id: string }>(row: Row,
 }
 
 /**
+ * Whether the other facility did the order: its laboratory sent results back, or its pharmacy dispensed (`completedAt`
+ * is when the first was recorded there), and it did not report that this was for the wrong person. A result it marked
+ * entered in error afterwards, or a dispensing it reversed, leaves the route completed, and the summary does not say so:
+ * `routeReturn` does.
+ */
+export function completedElsewhere(route: OrderRouteSummary | null | undefined): boolean {
+  return route?.effectiveState === 'completed' && !route.wrongPatient && route.endedKind !== 'wrong_patient';
+}
+
+/** Whether what a route sent back is still valid, and for a dispensing when the last valid one was. */
+export interface RouteReturn { stands: boolean; at: string | null }
+
+/**
+ * What a completed route's reports come to (C3's `reports`: one for each release, dispensing and withdrawal). A result
+ * stands when the newest version reported of it was not marked entered in error, a dispensing when it was not reversed,
+ * and the order needs one that stands. Undefined when nothing can be told from the reports. A correction that the other
+ * laboratory has entered and not released is not in them, and neither is a second sample's result still to come.
+ */
+export function routeReturn(kind: OrderRouteKind, reports: unknown): RouteReturn | undefined {
+  if (kind === 'prescription') {
+    const all = orderRouteDispensings(reports);
+    const given = all.filter((report) => report.kind === 'dispensed');
+    if (given.length === 0 || all.some((report) => !report.dispensingId)) return undefined;
+    const reversed = new Set(all.filter((report) => report.kind === 'reversed').map((report) => report.dispensingId));
+    const standing = given.filter((report) => !reversed.has(report.dispensingId));
+    return { stands: standing.length > 0, at: standing.map((report) => report.occurredAt ?? '').sort().at(-1) || null };
+  }
+  const newest = new Map<string, { version: number; inError: boolean }>();
+  for (const { resultId, resultVersion: version, kind: said } of orderRouteResults(reports)) {
+    if (!resultId || version === null) return undefined;
+    const seen = newest.get(resultId);
+    if (seen && seen.version > version) continue;
+    newest.set(resultId, { version, inError: said === 'entered_in_error' || (seen?.version === version && seen.inError) });
+  }
+  if (newest.size === 0) return undefined;
+  return { stands: [...newest.values()].some((result) => !result.inError), at: null };
+}
+
+/**
  * One order on the ordering facility's Overview card (C28, item 3 D10): an
  * order this member sent that the receiving laboratory or pharmacy reported
  * it accepted for someone who was not the patient (the database decides).

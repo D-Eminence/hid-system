@@ -1,12 +1,14 @@
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import { CollectedFieldProtector, registrationCaseContactLabel } from '../identity/collected-field-protector';
-import { AppointmentCallListController } from './appointment-call-list.controller';
+import { AppointmentCallListController, AppointmentCallListQueryDto } from './appointment-call-list.controller';
 import { AppointmentCallListService, CALL_LIST_MESSAGES, CALL_LIST_SQL, translate } from './appointment-call-list.service';
 import { AppointmentNoticeDispatcher, emailOutcome, safeCode } from './appointment-notice.dispatcher';
 
@@ -45,6 +47,11 @@ describe('APPT-1 identity-api: the call list and the appointment senders (0156)'
     } as unknown as DatabaseService };
   }
   const context = { facilityId, correlationId: 'correlation-1' } as unknown as DataAccessContext;
+
+  it("takes a day that exists, and refuses one that doesn't", () => {
+    const wrong = (day: string): number => validateSync(plainToInstance(AppointmentCallListQueryDto, { day })).length;
+    expect([' 2027-02-28 ', '2027-02-30', '0000-01-01', '9999-99-99', '28/02/2027'].map(wrong)).toEqual([0, 1, 1, 1, 1]);
+  });
 
   it('serves GET identity/appointment-call-list', () => {
     expect(Reflect.getMetadata(PATH_METADATA, AppointmentCallListController)).toBe('identity');

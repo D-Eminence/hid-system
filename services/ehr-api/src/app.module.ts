@@ -1,3 +1,4 @@
+import { ErrorReportingShutdown } from '@hid/server-telemetry';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -33,6 +34,8 @@ import { ChartSummaryModule } from './ehr/chart-summary/chart-summary.module';
   providers: [
     { provide: APP_GUARD, useClass: RemoteSecurityGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    // Sends queued crash events to Sentry before the process ends.
+    ErrorReportingShutdown,
   ],
 })
 export class AppModule implements NestModule {

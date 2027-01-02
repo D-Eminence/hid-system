@@ -10,8 +10,9 @@ import { ClaudeAiService, ClaudeCallError, type ConversationExchange } from './c
 import { PatientRecordsService } from './patient-records.service';
 import { PatientEvidenceService } from './patient-evidence.service';
 import { binding,chunks,evidenceKey,isLabUnavailable,originLabel,type Coverage,type Evidence,type EvidenceBinding } from './patient-evidence.types';
-import { selectEvidence,answerCoverage,boundEvidence,withTemporalEvidence } from './patient-evidence.selection';
+import { selectEvidence,answerCoverage,boundEvidence,roomBeside,withTemporalEvidence,type Room } from './patient-evidence.selection';
 import { removeDashesWithin } from './chat-format';
+import { allergyLine,talkLines,withLine } from './staff-chat-allergies';
 import { PatientChatHistoryService, type ChatReply } from './patient-chat-history.service';
 import { citedNumbers,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
 import { redactIdentifiers } from './patient-evidence.policy';
@@ -102,8 +103,10 @@ export class PatientChatService {
       if (plan.intent === 'conversation') {
         // A conversation reply after record answers may still speak about those results:
         // the lines follow the sources those answers cite, not every source they selected.
-        const lines = audience === 'patient' ? conversationLines(context.exchanges.map(e => e.answer), context.cited ?? []) : [];
-        reply = { status: 'ready', answer: withPatientLines(plan.answer, lines), sources: [] };
+        // To staff it says, where it comes near allergies or medicines, that it looked at none.
+        const lines = audience === 'patient' ? conversationLines(context.exchanges.map(e => e.answer), context.cited ?? [])
+          : talkLines(question, plan.answer);
+        reply = { status: 'ready', answer: audience === 'patient' ? withPatientLines(plan.answer, lines) : withLine(plan.answer, lines), sources: [] };
       } else {
         ({ reply, selected } = await this.answerAuthorized(request, question, plan.query, context.exchanges, environment, signal,plan.recordIntent,turn));
       }
@@ -111,8 +114,15 @@ export class PatientChatService {
       reply = { ...reply, answer: removeDashesWithin(reply.answer, 4000) };
       // Patients see only cited sources, but saved history stays bound to every selected one,
       // so the exchange is hidden once any of them changes or is withdrawn.
-      await turn.history.save(request, generation, question, reply, [...context.bindings, ...selected]);
-      await turn.authorize(request);
+      // After this limit nobody waits for the answer: the page would send the question again, and both would be saved.
+      // The save reads the record once more, so it asks for the limit again right before it writes.
+      signal.throwIfAborted();
+      await turn.history.save(request, generation, question, reply, [...context.bindings, ...selected], signal);
+      // A staff member's save asked for the access as it committed and for the sign-in right before it
+      // (StaffChatHistoryService). Asked again here, a sign-in renewed since would refuse an exchange that is already
+      // saved, and the page, sending the question again, would save it twice. A patient's own save asks for the sign-in
+      // only before it writes, so a patient is asked once more.
+      if (audience === 'patient') await turn.authorize(request);
       return { ...reply,sources:reply.sources.map(source=>{const {hash:_hash,...safe}=source as unknown as Record<string,unknown>;return safe;}) };
     } catch (error) {
       if (error instanceof DomainProblem) throw error;
@@ -178,18 +188,23 @@ export class PatientChatService {
     const snapshot=await access.evidence.snapshot(request,signal);
     snapshot.coverage.unavailable.push(...extractionWarnings);
     if(extractionWarnings.length)snapshot.coverage.complete=false;
-    let selection=selectEvidence(snapshot.records,recordIntent,searchQuestion);
-    if(recordIntent==='search'&&snapshot.records.length)selection=await this.semantic(request,snapshot.records,searchQuestion,environment,signal,access,snapshot.coverage);
+    // The chart's allergies (staff chat only) are not chosen: they go first in every answer, whatever was asked, and
+    // the other records take the room they leave. They never reach the search index either.
+    const allergies=snapshot.records.filter(r=>r.kind==='allergy'),records=snapshot.records.filter(r=>r.kind!=='allergy');
+    const room=roomBeside(allergies);
+    let selection=selectEvidence(records,recordIntent,searchQuestion,room);
+    if(recordIntent==='search'&&records.length)selection=await this.semantic(request,records,searchQuestion,environment,signal,access,snapshot.coverage,room);
     // A dated question (first, earliest, latest, history) also reads the earliest and latest records of
     // the kinds it asks about, from the same authorized snapshot: never more than the reader may see.
-    const dated=withTemporalEvidence(snapshot.records,selection.sources,question,selection.partial,searchQuestion);
-    selection={sources:dated.sources,partial:dated.partial};
+    const dated=withTemporalEvidence(records,selection.sources,question,selection.partial,searchQuestion,room);
+    selection={sources:[...allergies,...dated.sources],partial:dated.partial};
     const coverage=answerCoverage(snapshot.coverage,selection.sources.length,selection.partial);
     await access.authorize(request);signal.throwIfAborted();
     // Who reads the answer decides the origin wording ("You added this" to the patient, "Added by the patient" to staff).
     const generated=await this.claude.answer(question,selection.sources,history,signal,coverage,audience,dated.order);
     const citations=[...generated.matchAll(/\[(\d+)\]/g)].map(match=>Number(match[1]));
-    const valid=selection.sources.length?citations.length>0&&citations.every(n=>n>=1&&n<=selection.sources.length):citations.length===0;
+    // An answer that found nothing but the allergies may say so without citing them.
+    const valid=citations.every(n=>n>=1&&n<=selection.sources.length)&&(citations.length>0||!dated.sources.length);
     // Currentness/authorization is checked before save and return; an index is
     // never evidence by itself. Citation validation does not prove model fidelity.
     await access.evidence.assertCurrent(request,selection.sources.map(binding));
@@ -200,8 +215,12 @@ export class PatientChatService {
       details:{sourceCount:selection.sources.length,citationsValid:valid,complete:coverage.complete}}));
     const sources=valid?selection.sources.map((source,index)=>({...binding(source),number:index+1,title:source.title,
         recordedAt:source.recordedAt,effectiveAt:source.effectiveAt,provenance:source.provenance,quality:source.quality,
-        origin:source.origin,originLabel:originLabel(source.origin,audience)})):[];
-    if(audience==='staff'||!valid)return {reply:{status:'ready',answer:valid?generated:NO_GROUNDED_ANSWER,coverage,sources},selected:[]};
+        origin:source.origin,originLabel:originLabel(source.origin,audience),
+        ...(source.fromMergedRecord?{fromMergedRecord:true as const}:{})})):[];
+    const given=valid?generated:NO_GROUNDED_ANSWER;
+    // Staff: the chart's allergies, written by the server, and the saved exchange stays bound to them.
+    if(audience==='staff')return {reply:{status:'ready',answer:withLine(given,[allergyLine(given,allergies)]),coverage,sources},selected:allergies.map(binding)};
+    if(!valid)return {reply:{status:'ready',answer:given,coverage,sources},selected:[]};
     const selected=selection.sources.map(binding);
     // Patient: the server, not the model, adds the follow-up lines for what the answer cites,
     // and the reply lists only the cited sources, keeping their numbers.
@@ -211,7 +230,7 @@ export class PatientChatService {
   }
 
   private async semantic(request:HidRequest,all:Evidence[],question:string,
-    env:ReturnType<typeof getEnvironment>,signal:AbortSignal,access:ChatAccess=this.selfAccess(),coverage?:Coverage) {
+    env:ReturnType<typeof getEnvironment>,signal:AbortSignal,access:ChatAccess=this.selfAccess(),coverage?:Coverage,room:Room=roomBeside([])) {
     const patient=access.audience==='patient';
     // The patient's Health ID profile is never sent to Bedrock; literal matching below still sees it,
     // and it is added for a question about age or sex.
@@ -262,7 +281,7 @@ export class PatientChatService {
     for(const r of all.filter(r=>terms.some(t=>r.content.toLowerCase().includes(t))).slice(0,5)) {
       if(!selected.has(evidenceKey(r)))selected.set(evidenceKey(r),{...r,content:r.content.slice(0,12000)});
     }
-    const bounded=boundEvidence([...selected.values()],12);
+    const bounded=boundEvidence([...selected.values()],12,room.chars);
     const sources=bounded.sources;
     return {sources,partial:bounded.partial||missing.length>fresh.length||sources.length<records.length||sources.some(r=>r.content!==byKey.get(evidenceKey(r))!.content)};
   }

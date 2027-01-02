@@ -1482,7 +1482,8 @@ revoke all on function outreach.validate_registration_campaign_write() from publ
 -- support's organiser commands to the Identity runtime; the consent rows, the
 -- organiser status and the support/retention run check (which the outreach
 -- policies call as the querying role) to the Outreach runtime. Everything
--- else 0115 adds is owner-only.
+-- else 0115 adds is owner-only. 0179 adds the organiser's removal of a
+-- volunteer, for the Identity runtime.
 revoke all on function
   identity.outreach_organiser_terms_version(), identity.outreach_group_name_allowed(text),
   identity.outreach_text_valid(text,integer,integer), identity.outreach_email_valid(text),
@@ -1497,7 +1498,8 @@ revoke all on function
   identity.activate_outreach_organiser_for_account(text,text,text,text,char,bytea,text),
   identity.create_outreach_invitation(uuid,text,text,char), identity.revoke_outreach_invitation(uuid),
   identity.record_outreach_invitation_delivery(uuid,text),
-  identity.list_outreach_team(), identity.preview_outreach_invitation(uuid,char),
+  identity.list_outreach_team(), identity.end_outreach_team_membership(uuid,text),
+  identity.preview_outreach_invitation(uuid,char),
   identity.accept_outreach_invitation_with_password(uuid,char,text),
   identity.accept_outreach_invitation_for_account(uuid,char),
   identity.admin_list_outreach_organisers(text),
@@ -1521,7 +1523,8 @@ grant execute on function
   identity.activate_outreach_organiser_for_account(text,text,text,text,char,bytea,text),
   identity.create_outreach_invitation(uuid,text,text,char), identity.revoke_outreach_invitation(uuid),
   identity.record_outreach_invitation_delivery(uuid,text),
-  identity.list_outreach_team(), identity.preview_outreach_invitation(uuid,char),
+  identity.list_outreach_team(), identity.end_outreach_team_membership(uuid,text),
+  identity.preview_outreach_invitation(uuid,char),
   identity.accept_outreach_invitation_with_password(uuid,char,text),
   identity.accept_outreach_invitation_for_account(uuid,char),
   identity.admin_list_outreach_organisers(text),
@@ -1670,6 +1673,15 @@ revoke all on outreach.registration_screenings from public;
 revoke all on function outreach.validate_registration_screening(), outreach.registration_case_area_guard(),
   outreach.registration_case_screening_redact() from public;
 
+-- Corrections of a registration's age (0180), as that migration grants them:
+-- the Outreach runtime adds a correction and reads them; nobody changes or
+-- deletes one (a redaction removes the guardian's name, as the owner). The
+-- three trigger functions are granted to no role.
+grant select, insert on outreach.registration_age_corrections to hid_outreach_runtime;
+revoke all on outreach.registration_age_corrections from public;
+revoke all on function outreach.validate_registration_age_correction(), outreach.apply_registration_age_correction(),
+  outreach.registration_case_age_corrections_redact() from public;
+
 -- Allergies a facility records and allergy-warning acknowledgements (0117),
 -- as that migration grants them (its section 4). Forced RLS on both tables;
 -- no DELETE (rows are never deleted).
@@ -1705,6 +1717,16 @@ grant execute on function identity.outreach_registration_health_ids_for(uuid[])
 revoke all on identity.outreach_health_id_claims from public;
 revoke all on function identity.outreach_health_id_scrub_claims(integer),
   identity.outreach_health_id_claim_redacted_case() from public;
+
+-- Health IDs made at outreach for people under 18 (0181), as that migration
+-- grants them: the Identity runtime's creation, and the recorded age for the
+-- hospital's view that is still to come. The table of recorded ages and the two
+-- trigger functions are granted to no role.
+grant execute on function identity.outreach_health_id_create_under_18(uuid,text), identity.outreach_recorded_age(uuid)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on identity.outreach_health_id_ages from public;
+revoke all on function identity.outreach_health_id_age_corrected(), identity.outreach_health_id_age_redacted_case()
+  from public;
 
 -- Sealed QA tenant (0123): identity.patients' registration read calls the two QA member helpers as the reader, so
 -- those two go to the Identity runtime and the schema test runtime (the emergency-contact check Identity asks is
@@ -1785,6 +1807,20 @@ revoke all on function identity.register_patient_without_nin(uuid, text, text, d
   identity.review_patient_without_nin(uuid, bigint, text, uuid, text, text, text, text),
   identity.forget_desk_registration_phone_lookup() from public;
 revoke all on identity.no_nin_case_writes, identity.desk_registration_phone_lookups from public;
+
+-- The list of patients an approver compares for a registration with a NIN, and
+-- the approver's command that searches again for one without a NIN (0182),
+-- exactly as 0182 grants them. Both are SECURITY DEFINER and check the member's
+-- permission at the facility themselves. The eight functions they use are their
+-- own: no runtime role runs them.
+grant execute on function identity.registration_candidates(text, text, date),
+  identity.search_again_without_nin(uuid) to hid_identity_runtime;
+revoke all on function identity.registration_candidates(text, text, date), identity.search_again_without_nin(uuid),
+  identity.registration_name(text), identity.registration_words(text),
+  identity.registration_word_level(text, text, boolean), identity.registration_name_level(text, text, boolean),
+  identity.registration_match_score(text, text, date, text, text, date), identity.registration_scores(text, text, date),
+  identity.registration_matches_without_nin(text, text, date, character[], text),
+  identity.unlisted_matches_without_nin(uuid) from public;
 
 -- Opening this facility's own patient without a PIN (0131, ID-4, owner Q101
 -- of 18 November 2026), exactly as 0131 grants it: the command to the
@@ -2336,3 +2372,91 @@ revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_set
 revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
+
+-- The super admin's dashboard counts (0172; monitoring
+-- plan of 3 December 2026), as that migration grants them: the Identity
+-- runtime's activity counts per day, failed messages by code and the
+-- People, Care activity and Migrate totals. Counts only; each refuses unless
+-- the session account holds platform.dashboard.read.
+grant execute on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer) from public;
+
+-- Changing your own password while signed in and editing your own name
+-- (0173, SX-6; design note on hid-system#258, 26 November 2026, and the
+-- owner's decision of 7 December 2026), exactly as 0173 grants them: the
+-- password change, the name edit and the own profile version to the Identity
+-- runtime alone. The name rule auth.staff_person_name_acceptable and the
+-- record name identity.staff_record_name are executed by no role (the name
+-- edit and the readers 0173 replaces run them as their owner). The six
+-- readers keep the grants given above. No role has any privilege on
+-- auth.staff_name_changes or auth.password_change_requests (row-level
+-- security on, no policy: only the three functions, as their owner, use
+-- them).
+grant execute on function
+  auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
+  auth.change_own_display_name(text, bigint, text, uuid, inet, text),
+  auth.own_profile_version() to hid_identity_runtime;
+revoke all on function
+  auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
+  auth.change_own_display_name(text, bigint, text, uuid, inet, text),
+  auth.own_profile_version(),
+  auth.staff_person_name_acceptable(text),
+  identity.staff_record_name(text, text) from public;
+revoke all on auth.staff_name_changes, auth.password_change_requests from public;
+
+-- Merge requests and the review list (0174, ID-8a; owner decision Q127 A of
+-- 19 November 2026; design note on hid-system#258, 27 November 2026), exactly
+-- as 0174 grants them: the request, the list, the read, the refusal and the
+-- cancel to the Identity runtime alone (as 0145 grants Identity's unknown
+-- patient commands); no privilege for any runtime on identity.patient_merges
+-- (row-level security on, no policy: only those five functions, as its
+-- owner, use it) or on the six helpers they run as the owner. ID-8b (0175)
+-- adds the approve and undo grants when it is built.
+grant execute on function identity.request_patient_merge(uuid, text, text, text, text),
+  identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid),
+  identity.read_patient_merge(uuid),
+  identity.refuse_patient_merge(uuid, bigint, text, text, text),
+  identity.cancel_patient_merge(uuid, bigint, text, text) to hid_identity_runtime;
+revoke all on function identity.request_patient_merge(uuid, text, text, text, text),
+  identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid),
+  identity.read_patient_merge(uuid),
+  identity.refuse_patient_merge(uuid, bigint, text, text, text),
+  identity.cancel_patient_merge(uuid, bigint, text, text),
+  identity.patient_merge_actor(),
+  identity.patient_merge_audit(record, text, text, uuid, uuid, text, jsonb),
+  identity.patient_merge_source_state(uuid, uuid),
+  identity.patient_merge_target(text, uuid, uuid, uuid),
+  identity.patient_merge_items(uuid[], uuid),
+  identity.patient_merge_refusal(text, text, uuid, uuid, uuid) from public;
+revoke all on identity.patient_merges from public;
+
+-- Merge by link (0175, ID-8b; owner's decision of 1 December 2026, "link
+-- with Ola's condition"; design note on hid-system#258, 1 December 2026),
+-- exactly as 0175 grants them: the chart's records,
+-- identity.patient_record_ids (the patient and its live merged sources when
+-- the session may read the patient), to the EHR, Lab, Pharmacy and Identity
+-- runtimes and the schema test runtime; approve and undo to the Identity
+-- runtime alone; nothing to PUBLIC. The two owner readers
+-- (identity.record_merge_source_held, owned by platform.legal_holds' owner,
+-- and identity.record_merge_target_deletion_pending, owned by
+-- identity.patient_account_deletion_requests' owner) are executed by 0175's
+-- functions' owner alone, which 0175 grants; no runtime holds them. The
+-- replaced consent gate, 0145's three unknown-record functions, 0138's
+-- access log and 0133's two own-work tests (identity.lab_work_patient_allows
+-- and identity.pharmacy_work_patient_allows, which 0175 replaces for Q10 A)
+-- keep their grants above, and so do 0168's ehr.list_order_notices and
+-- ehr.mark_order_notice_seen, which 0175 makes again with one more column
+-- (L10) and their EXECUTE as before. Its two marker policies (lab.work_items,
+-- ehr.record_versions) grant nothing.
+grant execute on function identity.patient_record_ids(uuid)
+  to hid_ehr_runtime, hid_lab_runtime, hid_pharmacy_runtime, hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function identity.approve_patient_merge(uuid, bigint, text, text),
+  identity.undo_patient_merge(uuid, bigint, text, text, text) to hid_identity_runtime;
+revoke all on function identity.patient_record_ids(uuid),
+  identity.approve_patient_merge(uuid, bigint, text, text),
+  identity.undo_patient_merge(uuid, bigint, text, text, text),
+  identity.record_merge_source_held(uuid),
+  identity.record_merge_target_deletion_pending(uuid) from public;

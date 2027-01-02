@@ -3,6 +3,7 @@ import { NotFoundException } from '@nestjs/common';
 import { ANY_PERMISSIONS, REQUIRED_PERMISSIONS } from '../common/decorators';
 import type { DataAccessContext } from '../common/request-context';
 import { OcrIntegrationController } from '../ehr/ocr-integration/ocr-integration.controller';
+import { CHART_READABLE_SQL } from '../ehr/shared/chart-readable';
 import { DocumentController } from './document.controller';
 import { DocumentService } from './document.service';
 
@@ -45,6 +46,7 @@ function harness(uploadedBy: string) {
   const issued: { sql: string; params: unknown[] }[] = [];
   const client = { query: jest.fn(async (sql: string, params: unknown[] = []) => {
     issued.push({ sql, params });
+    if (sql === CHART_READABLE_SQL) return { rows: [{ allowed: true }], rowCount: 1 };
     return /from ehr\.documents_effective/.test(sql) && !/"fileName"/.test(sql)
       ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 };
   }) };
@@ -92,7 +94,7 @@ describe('Documents for the front desk (Q112 A): its own uploads only', () => {
     const service = own.service as unknown as { database: { withTransaction: jest.Mock } };
     const operation = service.database.withTransaction.mock.calls[0]![1] as (client: unknown) => Promise<unknown>;
     const seen: string[] = [];
-    await operation({ query: async (sql: string) => { seen.push(sql); return { rows: [], rowCount: 0 }; } });
+    await operation({ query: async (sql: string) => { seen.push(sql); return { rows: [{ allowed: true }], rowCount: 1 }; } });
     expect(seen.find((sql) => /"fileName"/.test(sql))).toMatch(/and \(\$4::uuid is null or document\.created_by=\$4::uuid\)/);
   });
 });

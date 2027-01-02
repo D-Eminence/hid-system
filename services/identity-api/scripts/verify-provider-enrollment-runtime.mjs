@@ -95,7 +95,9 @@ Object.assign(process.env, { AUTH_COOKIE_SECURE: 'true', HID_DEPLOYMENT_ENV: 'pr
 for (const key of ['AUTH_COOKIE_DOMAIN', 'PROVIDER_SELF_SERVICE_QOREID_DAILY_CAP', 'NIN_LOOKUP_HMAC_KEY_B64',
   'NOTIFICATION_IDENTITY_WORKLOAD_TOKEN_FILE', 'OTP_HMAC_KEY_VERSION',
   'NIN_ENCRYPTION_KEY_B64', 'METAMAP_CLIENT_ID', 'METAMAP_CLIENT_SECRET', 'QOREID_API_KEY',
-  'DATABASE_SSL_ROOT_CERT_BASE64']) delete process.env[key];
+  'DATABASE_SSL_ROOT_CERT_BASE64',
+  // CHW-1 (0176): the default (off) applies, so the community health worker stays hidden (inviteOptions below).
+  'COMMUNITY_HEALTH_WORKER_ENABLED']) delete process.env[key];
 require('ts-node').register({ project: join(service, 'tsconfig.json'), transpileOnly: true });
 require('reflect-metadata');
 const load = path => require(join(service, 'src', path));
@@ -108,6 +110,7 @@ const request = require('supertest');
 const { DatabaseService } = load('database/database.service.ts');
 const { TokenService } = load('auth/token.service.ts');
 const { LocalAuthProvider } = load('auth/local-auth.provider.ts');
+const { LoginAttemptsService } = load('auth/login-attempts.service.ts');
 const { CurrentStaffContextService } = load('auth/current-staff-context.service.ts');
 const { CurrentPatientContextService } = load('auth/current-patient-context.service.ts');
 const { AuthService } = load('auth/auth.service.ts');
@@ -332,7 +335,7 @@ try {
       AdminSelfServiceFacilitiesController, AdminSelfServiceApplicationsController, AdminController,
       FacilityStaffController, StaffInvitationsPublicController, StaffInvitationsSignedInController,
       AdminFacilityStaffController, ConsentController, IdentityController, NinRegistrationController],
-    providers: [DatabaseService, TokenService, LocalAuthProvider,
+    providers: [DatabaseService, TokenService, LocalAuthProvider, LoginAttemptsService,
       CurrentStaffContextService, CurrentPatientContextService, AuthService, AuthSessionAuditService,
       AuditService, WorkloadAuthService, TurnstileService, IntegrationRuntimeService,
       ProviderEnrollmentService, OrganizationProfileCompletionService, OrganizationApplicationsService,
@@ -703,11 +706,15 @@ try {
   // password (P71; owner decision 2): the three session cookies, x-csrf-token
   // and the actor. hid_enrollment is left alone; the enrollment cookie is cleared.
   expectProblem(await activate(undefined, password), 401, 'ORGANIZATION_COMPLETION_SESSION_INVALID');
+  // A very common password is refused before anything is spent: the same session activates just below.
+  expectProblem(await activate(enrollmentCookie, 'Password1'), 400, 'PASSWORD_TOO_COMMON');
+  assert.deepEqual(await sessionState(challengeId), { activation_attempts: 0, ended: false });
   const activated = await activate(`${enrollmentCookie}; hid_enrollment=synthetic-patient-enrollment`, password);
   assert.equal(activated.status, 200, `activation failed: ${JSON.stringify(activated.body)}`);
   assert.deepEqual(Object.keys(activated.body).sort(),
-    ['accountId', 'activated', 'actor', 'expiresAt', 'facilityId', 'organizationId']);
+    ['accountId', 'activated', 'actor', 'expiresAt', 'facilityId', 'organizationId', 'signedIn']);
   assert.equal(activated.body.activated, true);
+  assert.equal(activated.body.signedIn, true);
   assert.equal(activated.body.status, undefined, 'Activation answered an MFA status');
   const { organizationId, facilityId, accountId } = activated.body;
   assert.equal(activated.body.actor.accountId, accountId);
@@ -1386,9 +1393,27 @@ try {
   const realVerified = await verify({ challengeId: realStarted.body.challengeId,
     code: await codeFor(realStarted.body.challengeId) });
   assert.equal(realVerified.status, 200);
+  // Five wrong sign-ins with this email before it had an account lock it for
+  // 15 minutes. The activation still answers that the account is made, only
+  // without a session, and the administrator signs in as usual afterwards.
+  const signInReal = secret => http.post('/api/v1/auth/login').set('Origin', ehrOrigin).set('X-Forwarded-For', '198.51.100.36')
+    .send({ email: emailReal, password: secret, turnstileAction: 'staff-login',
+      turnstileToken: turnstile('staff-login', new URL(ehrOrigin).hostname) });
+  for (let attempt = 0; attempt < 5; attempt += 1) expectProblem(await signInReal('Wrong-Provider-Password-2026'), 401);
   const activatedReal = await activate(cookies(realVerified).find(value => value.startsWith('hid_provider_enrollment=')),
     password);
   assert.equal(activatedReal.status, 200, `the real company's activation failed: ${JSON.stringify(activatedReal.body)}`);
+  assert.deepEqual(Object.keys(activatedReal.body).sort(), ['accountId', 'activated', 'facilityId', 'organizationId', 'signedIn']);
+  assert.equal(activatedReal.body.signedIn, false);
+  assert.equal(activatedReal.headers['x-csrf-token'], undefined);
+  assert.deepEqual(setCookies(activatedReal).map(value => value.split('=')[0]), ['hid_provider_enrollment'],
+    'An activation without a session set a session cookie');
+  assert.equal(await count('select count(*)::int n from auth.sessions where account_id=$1', [activatedReal.body.accountId]), 0);
+  expectProblem(await signInReal(password), 401);
+  await owner.query(`update auth.login_attempts set window_started_at = window_started_at - interval '16 minutes',
+    locked_until = locked_until - interval '16 minutes' where locked_until > clock_timestamp()`);
+  assert.equal((await signInReal(password)).status, 200, 'The administrator could not sign in after the wait');
+  session.activation_while_locked = { status: 200, signedIn: false, sessionCookies: 0, signInAfterTheWait: 200 };
   assert.deepEqual((await owner.query(`select o.name, o.active, c.organization_id = o.id bound
       from identity.organizations o join identity.organization_cac_registrations c on c.cac_registration_number=$2
     where o.id=$1`, [activatedReal.body.organizationId, cacLapse])).rows,
@@ -2108,6 +2133,9 @@ try {
   assert.equal(pendingStaff.body.canInvite, false);
   assert.equal(pendingStaff.body.administratorLicence, null);
   assert.deepEqual(pendingStaff.body.administratorLicenceBodies, ['MDCN', 'NMCN']);
+  // CHW-1 (0176): once 0176 is applied the database also lists community_health_worker for a hospital; with
+  // COMMUNITY_HEALTH_WORKER_ENABLED off (the default, set above) Identity leaves it out, so the list is the same on a
+  // schema with or without 0176.
   assert.deepEqual(pendingStaff.body.inviteOptions.roles, [{ code: 'doctor', licenceBody: 'MDCN' },
     { code: 'nurse', licenceBody: 'NMCN' }, { code: 'lab', licenceBody: 'MLSCN' },
     { code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null },
@@ -2570,7 +2598,11 @@ try {
     networkLimit: { perHour: 20, refused: 429 } };
 
   // ── 7. Accept as a new account; sign in on the role's host ──
-  expectProblem(await acceptInvitation(invitationCookie(amakaLink), 'Too-short-1'), 400, 'VALIDATION_FAILED');
+  expectProblem(await acceptInvitation(invitationCookie(amakaLink), '7 chars'), 400, 'VALIDATION_FAILED');
+  // A very common one is refused too, and spends none of the session's attempts.
+  expectProblem(await acceptInvitation(invitationCookie(amakaLink), 'Password1'), 400, 'PASSWORD_TOO_COMMON');
+  assert.equal(Number((await owner.query('select accept_attempts from identity.staff_invitations where id=$1',
+    [amaka.invitationId])).rows[0].accept_attempts), 0);
   expectProblem(await acceptInvitation(undefined, invitationPassword), 401, 'STAFF_INVITATION_SESSION_INVALID');
   // The pre-check's budget: a spent session ends before any hash.
   await owner.query('update identity.staff_invitations set accept_attempts = 5 where id=$1', [amaka.invitationId]);
@@ -2611,7 +2643,7 @@ try {
   const amakaView = await facilityPermissions(amakaSession, hospital.facilityId);
   assert.deepEqual(amakaView.permissions, await permissionsOf('doctor'));
   assert.deepEqual(amakaView.selfService, { review: 'reviewed', organizationType: 'hospital' });
-  p4b.accept = { weakPassword: 400, noCookie: 401, spentBudget: '401 before any hash, session ended', status: 200,
+  p4b.accept = { weakPassword: 400, commonPassword: 'PASSWORD_TOO_COMMON, no attempt spent', noCookie: 401, spentBudget: '401 before any hash, session ended', status: 200,
     answer: Object.keys(amakaAccepted.body).sort(), cookieCleared: true, sessionIssued: false, again: 401,
     account: 'staff-invitation:<id>, email verified, active', staff: 'verified, license_number not written',
     membership: 'doctor, primary', attestation: 'facility_attestation by the administrator',
@@ -3183,16 +3215,18 @@ try {
   };
   const busyRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows.length;
   assert.equal(busyRows, 1000);
-  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns and
+  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns,
   // (0126, owner decisions Q90 and Q91) the organisation's kinds and active products, empty for these organisations
-  // with no application and no product.
+  // with no application and no product, and (CHW-1) the membership's granted roles, null for these memberships with
+  // no grant.
   const previousRows = (await runtime.query(previousSql, [busySubject, ['verified', 'approved', 'active']])).rows;
   const wrappedRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows;
   assert(wrappedRows.every(row => Array.isArray(row.organization_kinds) && row.organization_kinds.length === 0
     && Array.isArray(row.organization_products) && row.organization_products.length === 0),
     'An organisation with no application answered a kind or a product');
+  assert(wrappedRows.every(row => row.granted_roles === null), 'A membership with no grant answered a granted role');
   assert.deepEqual(wrappedRows.map(({ review_state: _state, organization_type: _type, organization_kinds: _kinds,
-    organization_products: _products, ...row }) => row), previousRows);
+    organization_products: _products, granted_roles: _granted, ...row }) => row), previousRows);
   p4b.timing = { memberships: busyRows, sameRowsAsPrevious: true, p95Ms: { memberships1000: await compare(busySubject),
     memberships1: await compare(hospitalSubject) } };
   const sessionSamples = [];

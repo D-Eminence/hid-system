@@ -418,7 +418,14 @@ try {
   // A busy laboratory's work list: over 1,000 work items, read as lab-api reads it, within its 15-second limit.
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
-  console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
+  // Results being corrected, in every state, as lab-api reads them for the chart summary and a lab request's progress.
+  const {labCorrectedResultsRuntimeChecks}=await import('./lab-corrected-results-runtime-checks.mjs');
+  const labCorrectedResults=await labCorrectedResultsRuntimeChecks({admin,connect,password});
+  // The chart summary's own sections, as ehr-api reads them: a medicine's recorded length, which medicines come first,
+  // the request that a result answers, and older history.
+  const {chartSummaryRuntimeChecks}=await import('./chart-summary-runtime-checks.mjs');
+  const chartSummary=await chartSummaryRuntimeChecks({admin,connect,password});
+  console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,labCorrectedResults,chartSummary,
     evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code','reference ranges read without the pregnancy words','a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {

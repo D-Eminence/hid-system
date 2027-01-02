@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { QueryResultRow } from 'pg';
 import { NotificationOtpClient } from '../auth/notification-otp.client';
-import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { consumeRateLimit } from '../auth/rate-limit';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
@@ -98,7 +98,7 @@ export const OUTREACH_SIGNUP_REFUSALS: ReadonlyArray<readonly [string, () => Dom
   ['OUTREACH_ORGANISER_TERMS_REQUIRED', () => new DomainProblem(409, 'OUTREACH_ORGANISER_TERMS_REQUIRED',
     'The organiser terms have changed. Reload the page and accept the current terms.')],
   ['OUTREACH_ORGANISER_PASSWORD_INVALID', () => new DomainProblem(400, 'OUTREACH_ORGANISER_PASSWORD_INVALID',
-    'That password could not be used. Choose another password of at least 12 characters.')],
+    'That password could not be used. Choose another password of at least 8 characters.')],
   ['OUTREACH_ORGANISER_SIGNUP_INVALID', () => new DomainProblem(400, 'OUTREACH_ORGANISER_SIGNUP_INVALID',
     'Some of your details are not in the right form. Check your name, email, phone and group name, then try again.')],
   ['OUTREACH_ORGANISER_SIGNUP_DENIED', signupSessionInvalid],
@@ -304,7 +304,7 @@ export class OutreachOrganiserService {
   async activate(cookie: string | undefined, input: ActivateOutreachOrganiserDto, correlationId: string) {
     await this.assertOpen();
     const key = this.requireKey();
-    assertPasswordLength(input.password);
+    assertNewPassword(input.password);
     const session = this.parseCookie(cookie);
     const passwordHash = await hashAccountPassword(input.password);
     let activated: { row: ActivateRow; email: string } | undefined;

@@ -1,6 +1,7 @@
 import type { DataAccessContext } from '../../common/request-context';
-import { OrderRouteReader } from './order-route-reader';
-import { routeInForce, withOrderRoute, type OrderRouteSummary } from './order-route.mapping';
+import { LIST_READ_LIMIT_MS, OrderRouteReader, returnedByRowPatient, ROUTE_REPORTS_SQL, RouteReadTime,
+  summariesByRowPatient } from './order-route-reader';
+import { routeInForce, routeReturn, withOrderRoute, type OrderRouteSummary } from './order-route.mapping';
 
 const patientId = '123e4567-e89b-42d3-a456-426614174001';
 const orderA = '123e4567-e89b-42d3-a456-42661417000a';
@@ -62,6 +63,33 @@ describe('OrderRouteReader', () => {
     expect(fake.statements.at(-1)).toBe('rollback to savepoint order_route_summaries');
   });
 
+  it('gives a list or chart read a time limit, and puts the transaction\'s own back after it', async () => {
+    const fake = client((sql) => (sql.includes('current_setting') ? { rows: [{ usual: '15s' }] } : { rows: [] }));
+    const found = await summariesByRowPatient(new OrderRouteReader({} as never), fake as never, context('direct-care'),
+      'lab_request', patientId, [{ id: orderA }]);
+    expect(found).toEqual(new Map());
+    expect(fake.query.mock.calls.map(([sql, values]) => (sql.includes('set_config') ? values : sql.split(' ')[0]))).toEqual(
+      ['savepoint', 'select', [`${LIST_READ_LIMIT_MS}ms`], 'select', ['15s'], 'release']);
+  });
+
+  it('a list read past its limit is undefined, and the rollback alone ends the limit', async () => {
+    const fake = client((sql) => {
+      if (sql.includes('ehr.order_route_summaries')) throw Object.assign(new Error('x'), { code: '57014' });
+      return sql.includes('current_setting') ? { rows: [{ usual: '15s' }] } : { rows: [] };
+    });
+    // Two records: the second is not asked once the first is past the limit.
+    await expect(summariesByRowPatient(new OrderRouteReader({} as never), fake as never, context('direct-care'),
+      'lab_request', patientId, [{ id: orderA }, { id: orderB, patientId: orderB }])).resolves.toBeUndefined();
+    expect(fake.statements.filter((sql) => sql.includes('ehr.order_route_summaries'))).toHaveLength(1);
+    expect(fake.statements.at(-1)).toBe('rollback to savepoint order_route_summaries');
+  });
+
+  it('sets no limit for the writes that read a route', async () => {
+    const fake = client(() => ({ rows: [] }));
+    await new OrderRouteReader({} as never).summary(fake as never, context('direct-care'), 'lab_request', patientId, orderA);
+    expect(fake.statements.some((sql) => sql.includes('statement_timeout'))).toBe(false);
+  });
+
   it('answers an order with no route as null', async () => {
     const fake = client(() => ({ rows: [] }));
     await expect(new OrderRouteReader({} as never).summary(fake as never, context('direct-care'), 'lab_request', patientId,
@@ -78,6 +106,70 @@ describe('OrderRouteReader', () => {
     await expect(reader.crossFacilityOrdersEnabled()).resolves.toBe(false);
     database.query.mockRejectedValueOnce(Object.assign(new Error('unknown key'), { code: '22023' }));
     await expect(reader.crossFacilityOrdersEnabled()).resolves.toBe(false);
+  });
+});
+
+describe('What came back by a completed route (C3)', () => {
+  const released = { resultId: 'a', resultVersion: 1, kind: 'released', occurredAt: '2026-10-26T09:00:00Z' };
+  const orders = [{ id: orderA, routeId }];
+  const fake = (answer: () => unknown) => {
+    const statements: [string, unknown][] = [];
+    return { statements, query: jest.fn(async (sql: string, values?: unknown[]) => {
+      statements.push([sql, values]);
+      if (sql === ROUTE_REPORTS_SQL) return answer();
+      return { rows: sql.includes('current_setting') ? [{ usual: '15s' }] : [] };
+    }) };
+  };
+  const reader = new OrderRouteReader({} as never);
+
+  it('is read in a savepoint with a time limit, which is put back, under direct care only', async () => {
+    const client = fake(() => ({ rows: [{ order_id: orderA, reports: [released] }, { order_id: orderB, reports: null }] }));
+    const found = await reader.returned(client as never, context('direct-care'), 'lab_request', patientId, orders, 700);
+    expect(client.statements.map(([sql, values]) => (sql.includes('set_config') ? (values as unknown[])[0] : sql))).toEqual([
+      'savepoint order_route_summaries', `select current_setting('statement_timeout') as usual`, '700ms', ROUTE_REPORTS_SQL,
+      '15s', 'release savepoint order_route_summaries']);
+    expect(client.statements[3]![1]).toEqual(['lab_request', patientId, [orderA], [routeId]]);
+    // An order whose reports say nothing is not in the answer.
+    expect([...found!]).toEqual([[orderA, { stands: true, at: null }]]);
+    const emergency = fake(() => ({ rows: [] }));
+    expect(await reader.returned(emergency as never, context('emergency'), 'lab_request', patientId, orders, 700)).toBeUndefined();
+    expect(emergency.statements).toEqual([]);
+  });
+
+  it('is undefined after a failure, which is undone', async () => {
+    const client = fake(() => { throw Object.assign(new Error('x'), { code: '57014' }); });
+    expect(await reader.returned(client as never, context('direct-care'), 'prescription', patientId, orders, 700)).toBeUndefined();
+    expect(client.statements.at(-1)![0]).toBe('rollback to savepoint order_route_summaries');
+  });
+
+  it('takes only what the rule needs from the database, never a value, and only the route asked about', () => {
+    expect([...ROUTE_REPORTS_SQL.matchAll(/report\.value->'([A-Za-z]+)'/g)].map((match) => match[1])).toEqual(['resultId',
+      'resultVersion', 'dispensingId', 'kind', 'occurredAt']);
+    expect(ROUTE_REPORTS_SQL).toContain('where route.route_id = asked.route_id');
+  });
+
+  it('is not known from a report without its id or version', () => {
+    expect(routeReturn('lab_request', [released, { ...released, resultId: null }])).toBeUndefined();
+    expect(routeReturn('lab_request', [{ ...released, resultVersion: null }])).toBeUndefined();
+    expect(routeReturn('prescription', [{ kind: 'dispensed', dispensingId: null }])).toBeUndefined();
+    expect(routeReturn('prescription', [{ kind: 'reversed', dispensingId: 'a' }])).toBeUndefined();
+    expect(routeReturn('lab_request', null)).toBeUndefined();
+  });
+
+  it('is asked under each order\'s own patient, within the time that is left', async () => {
+    const source = '123e4567-e89b-42d3-a456-426614174002';
+    const returned = jest.fn(async (..._call: unknown[]) => new Map([['x', { stands: true, at: null }]]));
+    const asked = [{ id: orderA, routeId, patientId }, { id: orderB, routeId, patientId: source }];
+    const read = (ms: number) => returnedByRowPatient({ returned } as never, {} as never, context('direct-care'), 'lab_request',
+      patientId, asked, new RouteReadTime(ms));
+    expect((await read(500))?.size).toBe(1);
+    expect(returned.mock.calls.map((call) => [call[3], (call[4] as { id: string }[]).map((order) => order.id), call[5]]))
+      .toEqual([[patientId, [orderA], expect.any(Number)], [source, [orderB], expect.any(Number)]]);
+    expect(returned.mock.calls.every((call) => (call[5] as number) > 0 && (call[5] as number) <= 500)).toBe(true);
+    returned.mockClear();
+    // Nothing is left: no statement, since a limit of 0 would be none.
+    expect(await read(0)).toBeUndefined();
+    expect(returned).not.toHaveBeenCalled();
   });
 });
 

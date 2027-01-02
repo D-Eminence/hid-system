@@ -57,7 +57,7 @@ export class CompleteOtpDto {
   verificationToken!: string;
 
   @IsString()
-  @MinLength(12)
+  @MinLength(8)
   @MaxLength(256)
   newPassword!: string;
 }

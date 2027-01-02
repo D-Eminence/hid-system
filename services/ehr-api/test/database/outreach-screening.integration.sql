@@ -10,8 +10,9 @@
 -- cholesterol): their range edges, an update under the version rule, the
 -- replaced blood sugar and referral checks (a part left incomplete that still
 -- means something saves: the owner's decision of 17 December 2026), and
--- redaction with the row. Rollback-only. Fictional people and places only;
--- ids start 5c0.
+-- redaction with the row. Since 0183, each save's key, kept in
+-- outreach.command_idempotency: once, for its own account, and blanked by a
+-- redaction. Rollback-only. Fictional people and places only; ids start 5c0.
 --
 -- Fixtures are inserted with session_replication_role = replica (the
 -- retention suite's). Every case runs as the production runtime role under
@@ -28,10 +29,15 @@ begin
      or has_table_privilege('hid_ehr_api_runtime', 'outreach.registration_screenings', 'SELECT')
      or not exists (select 1 from pg_class where oid = 'outreach.registration_screenings'::regclass
                      and relrowsecurity and relforcerowsecurity)
-     or exists (select 1 from pg_roles role_row where role_row.rolname like 'hid\_%'
-                 and (has_function_privilege(role_row.oid, 'outreach.validate_registration_screening()', 'EXECUTE')
-                      or has_function_privilege(role_row.oid, 'outreach.registration_case_screening_redact()', 'EXECUTE')
-                      or has_function_privilege(role_row.oid, 'outreach.registration_case_area_guard()', 'EXECUTE')))
+     -- not a superuser (CI's rehearsal superuser is named hid_rehearsal_admin; no runtime role is one), nor the
+     -- function's owner, the migration login, whatever its name (hid_synthetic_schema_owner on the rehearsal's copy)
+     or exists (select 1 from pg_roles role_row
+                 cross join unnest(array['outreach.validate_registration_screening()'::regprocedure,
+                   'outreach.registration_case_screening_redact()'::regprocedure,
+                   'outreach.registration_case_area_guard()'::regprocedure]) command(oid)
+                 where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                   and role_row.oid <> (select p.proowner from pg_proc p where p.oid = command.oid)
+                   and has_function_privilege(role_row.oid, command.oid, 'EXECUTE'))
      or not exists (select 1 from pg_proc where oid = 'outreach.validate_registration_screening()'::regprocedure
                      and prosecdef and proconfig = '{"search_path=pg_catalog, pg_temp"}'::text[])
      or (select prosrc from pg_proc where oid = 'outreach.enforce_organiser_tenant_rules()'::regprocedure)
@@ -208,6 +214,7 @@ create function pg_temp.state(n integer) returns text language sql stable as $$
     from outreach.registration_cases case_row
     join outreach.registration_consents consent on consent.registration_case_id = case_row.id
     join outreach.command_idempotency command on command.registration_case_id = case_row.id
+     and command.operation = 'registration_case_create'
    where case_row.id = ('5c080000-0000-4000-8000-00000000000' || n)::uuid $$;
 
 
@@ -472,6 +479,34 @@ select pg_temp.sc_case('4e a suspended group records no screening', '55000: OUTR
     %s;
   end $x$$d$, pg_temp.screen_insert(3, 'pulse_bpm', '80')), false, 'statement');
 
+-- 4f-4m. Each save's key (0183), as outreach-api keeps it with the save.
+create function pg_temp.save_key(key text, digest text default 'a', n integer default 5, operation text default 'registration_screening_save',
+  account text default '5c010000-0000-4000-8000-000000000001', membership text default '5c030000-0000-4000-8000-000000000001')
+returns text language sql as $$
+  select format($i$insert into outreach.command_idempotency (requester_account_id, requester_membership_id, facility_id,
+      operation, idempotency_key, request_sha256, registration_case_id) values (%L, %L,
+      '5c000000-0000-4000-8000-000000000002', %L, %L, repeat(%L, 64), '5c080000-0000-4000-8000-00000000000%s')
+      on conflict do nothing$i$, account, membership, operation, key, digest, n) $$;
+grant execute on function pg_temp.save_key(text, text, integer, text, text, text) to public;
+select pg_temp.organiser('4f a save''s key is kept', 'rows 1', pg_temp.save_key('screening-suite-key-0001'), true, 'count');
+select pg_temp.organiser('4g the next save''s beside it', 'rows 1', pg_temp.save_key('screening-suite-key-0002', 'b'), true, 'count');
+select pg_temp.organiser('4h the same key again adds nothing, whatever its body or person', 'rows 0',
+  pg_temp.save_key('screening-suite-key-0001', 'e', 3), false, 'count');
+select pg_temp.organiser('4i its own account reads what it sent', 'aaaa5 | bbbb5',
+  $s$select left(request_sha256, 4) || right(registration_case_id::text, 1) from outreach.command_idempotency
+      where operation = 'registration_screening_save' order by idempotency_key$s$);
+select pg_temp.volunteer('4j another account at the group does not', 'none',
+  $s$select left(request_sha256, 4) from outreach.command_idempotency$s$);
+select pg_temp.volunteer('4k nor does it add one in somebody else''s name',
+  '42501: new row violates row-level security policy for table "command_idempotency"',
+  pg_temp.save_key('screening-suite-key-0004'), false, 'statement');
+select pg_temp.volunteer('4l the same key is another account''s own', 'rows 1',
+  pg_temp.save_key('screening-suite-key-0001', 'e', 5, 'registration_screening_save', '5c010000-0000-4000-8000-000000000004',
+    '5c030000-0000-4000-8000-000000000004'), false, 'count');
+select pg_temp.organiser('4m no other operation is taken',
+  '23514: new row for relation "command_idempotency" violates check constraint "command_idempotency_operation_check"',
+  pg_temp.save_key('screening-suite-key-0005', 'a', 5, 'registration_screening_read'), false, 'statement');
+
 -- 5. Redaction: support redacts registration 5; its screening goes and its area is cleared.
 select pg_temp.support('5a support redacts the registration', 'redacted', 'synthetic:sc-support',
   $s$select identity.admin_redact_outreach_registration('5c080000-0000-4000-8000-000000000005', 'Caller asked us to delete her details')$s$);
@@ -483,6 +518,10 @@ select pg_temp.sc_case('5b its screening is gone and its area cleared', '0/null'
 select pg_temp.sc_case('5b2 the runtime still holds no DELETE on screenings after 0170', 'false', session_user::text,
   null, null, null, null,
   $s$select has_table_privilege('hid_outreach_api_runtime', 'outreach.registration_screenings', 'DELETE')::text$s$);
+select pg_temp.sc_case('5b3 the digests of its saves are blanked with that of its registration', '3 of 3', session_user::text,
+  null, null, null, null,
+  $s$select count(*) filter (where request_sha256 = repeat('0', 64)) || ' of ' || count(*) from outreach.command_idempotency
+      where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$);
 select pg_temp.organiser('5c no screening can be recorded for it again', '55000: OUTREACH_REGISTRATION_REDACTED',
   pg_temp.screen_insert(5, 'pulse_bpm', '80'), false, 'statement');
 -- The sweeper: registration 1 (closed 400 days ago) is expired, registration 2 (closed 10 days ago) is not.

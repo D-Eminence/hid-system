@@ -1,7 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { DataAccessContext } from '../../common/request-context';
 import { matchAllergies } from '../allergies/allergy-match';
-import { warningToken } from '../allergies/allergy-reader';
+import { PATIENT_OWN_ALLERGIES_SQL, warningToken } from '../allergies/allergy-reader';
 import { ClinicalNotesService } from '../clinical-notes/clinical-notes.service';
 import { EncountersService } from '../encounters/encounters.service';
 import { LabRequestsService } from '../lab-requests/lab-requests.service';
@@ -54,7 +54,11 @@ function fakeClient(answers: [RegExp, unknown[]][]) {
   const calls: { sql: string; values: unknown[] }[] = [];
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
-    const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]]]
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }], rowCount: 1 };
+    // ID-8b, Q1: a named correction first finds its row's patient through the chart's record ids; here,
+    // always the chart patient's own row.
+    const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]],
+      [/^select patient_id::text as "patientId" from ehr\./, [{ patientId }]] as [RegExp, unknown[]]]
       .find(([pattern]) => pattern.test(sql));
     return { rows: answer ? answer[1] : [], rowCount: answer ? answer[1].length : 0 };
   });
@@ -583,8 +587,12 @@ describe('Q105 visits: starting and finishing need no typed reason', () => {
     const { service, calls } = setup(status, { createdSeen: 1, reached: 1 });
     await expect(service.update(context, patientId, encounterId, { expectedRowVersion: 1, ...change } as never))
       .rejects.toMatchObject(REQUIRED);
-    expect(calls.findIndex((call) => /for update/.test(call.sql))).toBe(0);
-    expect(calls.some((call) => /from ehr\.record_versions/.test(call.sql))).toBe(true);
+    // ID-8b, Q1: a finish may end a linked record's visit, so only the read of its row's patient (no lock) may
+    // come before the row lock; the history is read under it.
+    const lock = calls.findIndex((call) => /for update/.test(call.sql));
+    expect(calls.slice(0, lock).every((call) => /^select patient_id::text as "patientId" from ehr\.encounters/
+      .test(call.sql))).toBe(true);
+    expect(lock).toBeLessThan(calls.findIndex((call) => /from ehr\.record_versions/.test(call.sql)));
     expect(updated(calls)).toBe(false);
   });
 });

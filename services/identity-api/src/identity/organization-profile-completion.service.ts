@@ -3,7 +3,7 @@ import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { QueryResultRow } from 'pg';
 import { NotificationOtpClient } from '../auth/notification-otp.client';
-import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import { DomainProblem } from '../common/problem';
 import { getEnvironment } from '../config/environment';
@@ -114,7 +114,7 @@ export class OrganizationProfileCompletionService implements BeforeApplicationSh
   private readonly key = this.environment.OTP_HMAC_KEY_B64
     ? Buffer.from(this.environment.OTP_HMAC_KEY_B64, 'base64') : localCompletionKey;
   private readonly deliveries = new AfterResponseTasks(new Logger(OrganizationProfileCompletionService.name),
-    'Organization completion code delivery or its invalidation failed');
+    'Organization completion code delivery or its invalidation failed', 'ORGANIZATION_COMPLETION_CODE_SEND_FAILED');
 
   private readonly fieldProtector = new CollectedFieldProtector();
 
@@ -219,6 +219,7 @@ export class OrganizationProfileCompletionService implements BeforeApplicationSh
         const delivered = await this.notification.deliver({
           challengeId, recipient, code, purpose: 'EMAIL_VERIFY', channel: 'email', correlationId,
         }).catch(() => ({ outcome: 'unknown' as const }));
+        this.deliveries.reportDelivery(delivered);
         if (delivered.outcome === 'definitive_failure') {
           await this.database.withSystemTransaction(correlationId, (client) =>
             client.query('select identity.invalidate_organization_profile_completion_challenge($1)',
@@ -373,7 +374,7 @@ export class OrganizationProfileCompletionService implements BeforeApplicationSh
    * most 5 hashes, and a request that is certain to fail costs none.
    */
   async activate(token: string | undefined, password: string, correlationId: string) {
-    assertPasswordLength(password);
+    assertNewPassword(password);
     const sessionHash = this.sessionHash(token);
     let preCheck: ActivationPreCheck | undefined;
     try {

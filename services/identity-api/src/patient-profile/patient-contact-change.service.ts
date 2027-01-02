@@ -16,6 +16,7 @@ import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { createContactLookupHmac, normalizeContactForLookup, normalizePatientPhone,
   patientPhoneStoredForms } from '../identity/contact-lookup';
+import { databaseMessage, isDatabaseError } from '../patient-safety/database-error';
 import { maskDestination } from '../patient-safety/emergency-contact-protector';
 import { PatientContactReader } from './patient-contact-reader';
 import { PatientProfileCrypto } from './patient-profile-crypto';
@@ -73,6 +74,29 @@ export function contactUnavailable(): DomainProblem {
   return new DomainProblem(409, 'CONTACT_UNAVAILABLE', "That email address or phone number can't be used.");
 }
 
+const QA_PATIENT_PHONE_MESSAGE = "Test (QA) patients can't hold a phone number.";
+
+/** The first line of the error's context when 0123's G5q trigger raised it. */
+const QA_PATIENT_PHONE_TRIGGER = 'PL/pgSQL function identity.patient_contact_changes_sealed_qa()';
+
+/**
+ * 0123 G5q: a test (QA) patient never holds a phone, so no text is ever sent
+ * to one. The trigger raises 22023 PATIENT_CONTACT_CHANGE_INVALID, the same
+ * message as change_my_phone's own input check and the demo trigger, so the
+ * function that raised it (the error's context) tells them apart. Anything
+ * else is undefined and keeps patientCommandProblem's answer. A later
+ * migration that replaces G5q with another message or function stops this
+ * matching.
+ */
+export function qaPatientPhoneRefusal(error: unknown): DomainProblem | undefined {
+  if (!isDatabaseError(error) || error.code !== '22023'
+      || databaseMessage(error) !== 'PATIENT_CONTACT_CHANGE_INVALID') return undefined;
+  const where = (error as { where?: unknown }).where;
+  if (typeof where !== 'string' || !where.startsWith(QA_PATIENT_PHONE_TRIGGER)) return undefined;
+  return new DomainProblem(409, 'QA_PATIENT_PHONE_NOT_ALLOWED', QA_PATIENT_PHONE_MESSAGE,
+    [{ field: 'phone', messages: [QA_PATIENT_PHONE_MESSAGE] }]);
+}
+
 /**
  * A patient account that is also a staff login (0093's workforce test): its
  * email is the staff sign-in and the staff record's address too, so the
@@ -121,7 +145,8 @@ export function contactChangeHint(email: string): string {
 export class PatientContactChangeService implements BeforeApplicationShutdown {
   private readonly environment = getEnvironment();
   private readonly logger = new Logger(PatientContactChangeService.name);
-  private readonly notices = new AfterResponseTasks(this.logger, 'Contact-change notice email could not be sent');
+  private readonly notices = new AfterResponseTasks(this.logger, 'Contact-change notice email could not be sent',
+    'CONTACT_CHANGE_EMAIL_SEND_FAILED');
 
   constructor(private readonly database: DatabaseService, private readonly crypto: PatientProfileCrypto,
     private readonly notification: NotificationOtpClient, private readonly reader: PatientContactReader) {}
@@ -302,7 +327,7 @@ export class PatientContactChangeService implements BeforeApplicationShutdown {
             (current?.phone ?? null) === null])).rows[0];
       });
     } catch (error) {
-      throw patientCommandProblem(error);
+      throw qaPatientPhoneRefusal(error) ?? patientCommandProblem(error);
     }
     if (!row) throw new DomainProblem(403, 'PATIENT_ACCESS_DENIED', 'Patient access is unavailable');
     if (row.outcome === 'rate_limited') throw this.rateLimited('Too many phone number changes. Try again later.');
@@ -335,6 +360,7 @@ export class PatientContactChangeService implements BeforeApplicationShutdown {
         ...(naming.firstName ? { firstName: naming.firstName } : {}),
         ...(naming.healthId ? { healthId: naming.healthId } : {}), correlationId,
       });
+      this.notices.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Contact-change notice was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

@@ -4,7 +4,7 @@ import { requestDigest } from '../../common/idempotency';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
 import { getEnvironment } from '../../config/environment';
-import { DatabaseService } from '../../database/database.service';
+import { DatabaseService, type TransactionOptions } from '../../database/database.service';
 import type {
   EdArriveDto, EdArrivalMode, EdCancelDto, EdDispositionDto, EdLeaveDto, EdLinkVisitDto, EdMoveDto, EdOpenStage,
   EdOutcome, EdTriageDto,
@@ -285,7 +285,8 @@ export class EdBoardService {
       purpose: context.purposeOfUse,
     });
     const row = await this.one<OutcomeRow>(context, ARRIVE_SQL, [matchRef, patientId, input.arrivalMode,
-      input.arrivedAt ?? null, input.triageLevel ?? null, input.presentingComplaint ?? null, idempotencyKey, digest]);
+      input.arrivedAt ?? null, input.triageLevel ?? null, input.presentingComplaint ?? null, idempotencyKey, digest],
+      { repeatWhenCancelled: true });
     if (row && (row.outcome === 'arrived' || row.outcome === 'moved_from_waiting_list'
                 || row.outcome === 'already_on_board') && row.attendance_id) {
       return { outcome: row.outcome, attendance: toCard(row), replayed: row.replayed === true };
@@ -391,8 +392,9 @@ export class EdBoardService {
       digest]);
   }
 
+  /** A write that PostgreSQL cancels (two saves for one patient that wait for each other) is made again. */
   private async write(context: DataAccessContext, sql: string, values: readonly unknown[]): Promise<EdWrite> {
-    const row = await this.one<OutcomeRow>(context, sql, values);
+    const row = await this.one<OutcomeRow>(context, sql, values, { repeatWhenCancelled: true });
     if (row?.outcome === 'updated' && row.attendance_id) {
       return { attendance: toCard(row), replayed: row.replayed === true };
     }
@@ -400,15 +402,15 @@ export class EdBoardService {
   }
 
   private async one<Row extends QueryResultRow>(context: DataAccessContext, sql: string,
-    values: readonly unknown[]): Promise<Row | undefined> {
-    return (await this.query<Row>(context, sql, values))[0];
+    values: readonly unknown[], options: TransactionOptions = {}): Promise<Row | undefined> {
+    return (await this.query<Row>(context, sql, values, options))[0];
   }
 
   private async query<Row extends QueryResultRow>(context: DataAccessContext, sql: string,
-    values: readonly unknown[]): Promise<Row[]> {
+    values: readonly unknown[], options: TransactionOptions = {}): Promise<Row[]> {
     try {
       return await this.database.withTransaction(context, async (client: PoolClient) =>
-        (await client.query<Row>(sql, [...values])).rows);
+        (await client.query<Row>(sql, [...values])).rows, options);
     } catch (error) {
       throw translate(error);
     }

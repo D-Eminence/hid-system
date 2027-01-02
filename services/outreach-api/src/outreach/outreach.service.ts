@@ -6,6 +6,7 @@ import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
+import type { CorrectRegistrationAgeDto } from './dto/correct-registration-age.dto';
 import type { CreateRegistrationCaseDto } from './dto/create-registration-case.dto';
 import type { LinkExistingPatientDto } from './dto/link-existing-patient.dto';
 import type { ExportRegistrationsDto } from './dto/export-registrations.dto';
@@ -14,11 +15,15 @@ import type { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto';
 import type { AddCampaignMemberDto } from './dto/add-campaign-member.dto';
 import type { SaveRegistrationScreeningDto } from './dto/registration-screening.dto';
 import type { ConfirmHealthIdDto, StartHealthIdDto } from './dto/health-id.dto';
+import { ENDED_CAMPAIGN_RULES, lockCampaignEnd, savedAgeKept, savedResultsKept, screeningAfterEnd,
+  type EndedCampaignRules } from './ended-campaign';
+import { ageChanged, ageCorrectionRefusal, ageOfRemovedRegistration } from './registration-age';
 import { registrationHealthIds } from './registration-health-ids';
 import { OUTREACH_HEALTH_ID_CREATE_READ_BUDGET_MS, ReadBudgetExceeded, withinBudget } from './health-id-budget';
 import type { OutreachCampaign, CampaignMember, CampaignRole, CampaignStaff } from './campaign.types';
 import { registrationCase, type OutreachRegistrationCase, type RegistrationRow } from './outreach.types';
-import { isOutreachTenant, OUTREACH_NOTES_LIMIT, outreachRuleProblem, tenantNoHealthIdLink } from './outreach-tenant';
+import { holdsCommunityHealthWorker, isOutreachTenant, OUTREACH_NOTES_LIMIT, outreachRuleProblem,
+  tenantNoHealthIdLink } from './outreach-tenant';
 import { assertScreeningPlausible, givenChecks, mergeScreening, normalizeScreening, registrationScreening,
   SCREENING_CHECKS_0170, screeningDigestPayload, screeningRefusal, type RegistrationScreening,
   type ScreeningCheck0170, type ScreeningFields, type ScreeningRow } from './registration-screening';
@@ -29,6 +34,9 @@ interface IdempotencyRow { request_sha256: string; registration_case_id: string 
 /** Whether a registration has a screening the session can see (0118's row-level security). */
 const HAS_SCREENING = `exists (select 1 from outreach.registration_screenings screening
   where screening.registration_case_id=registration_cases.id) as has_screening`;
+
+/** How long a new registration's answer waits for possibleDuplicate once it is saved. */
+const DUPLICATE_HINT_BUDGET_MS = 2_000;
 
 /** A screening save's answer: 201 for the first save, 200 for an update or a replay. */
 export interface ScreeningSaveResult { status: 200 | 201; screening: RegistrationScreening }
@@ -101,6 +109,8 @@ export function decodeRegistrationCursor(cursor: string): { micros: string; id: 
 @Injectable()
 export class OutreachService {
   private readonly logger = new Logger(OutreachService.name);
+  /** What may still be saved after a campaign's end (ended-campaign.ts holds the two constants). */
+  protected readonly endedCampaignRules: EndedCampaignRules = ENDED_CAMPAIGN_RULES;
 
   constructor(
     private readonly database: DatabaseService,
@@ -116,12 +126,17 @@ export class OutreachService {
     const area = input.area?.replace(/\u0000/g, '').trim().replace(/\s+/g, ' ') || undefined;
     if (area) normalized.area = area;
     else delete normalized.area;
-    const tenant = isOutreachTenant(context);
-    if (tenant) this.assertTenantRegistration(normalized);
+    // An outreach group's registration takes every group rule; a community health worker's (CHW-1, owner's
+    // "safeguards yes", 7 December 2026) takes the volunteer's consent safeguards only.
+    if (isOutreachTenant(context)) this.assertTenantRegistration(normalized);
+    else if (holdsCommunityHealthWorker(context)) this.assertRegistrationConsent(normalized);
     const digest = requestDigest('outreach.registration-case.create', normalized);
+    let registered: OutreachRegistrationCase;
+    let repeated = false;
     try {
-      return await this.database.withTransaction(context, async (client) => {
+      registered = await this.database.withTransaction(context, async (client) => {
         const replay = await this.replay(client, context, 'registration_case_create', idempotencyKey, digest);
+        repeated = Boolean(replay);
         if (replay) return replay;
         if (normalized.campaignId) await this.assertCampaignAcceptsRegistration(client, normalized.campaignId, context);
         const inserted = await client.query<RegistrationRow>(`insert into outreach.registration_cases (
@@ -157,9 +172,7 @@ export class OutreachService {
             normalized.consent.method, normalized.consent.guardianName ?? null, context.membershipId]);
         }
         await this.audit.recordWithClient(client, context, 'outreach.registration-case.received', row.id);
-        const value = registrationCase(row);
-        if (!row.campaign_id) return value;
-        return { ...value, possibleDuplicate: await this.possibleDuplicate(client, row) };
+        return registrationCase(row);
       }, { isolationLevel: 'SERIALIZABLE' });
     } catch (error) {
       // Outside the transaction: a duplicate of a concurrent identical request
@@ -170,6 +183,29 @@ export class OutreachService {
       const rule = outreachRuleProblem(error);
       if (rule) throw rule;
       throw error;
+    }
+    return repeated ? registered : this.withDuplicateHint(registered, context);
+  }
+
+  /**
+   * Adds possibleDuplicate to the answer of a campaign's new registration; one sent again is answered as it was saved.
+   * It is asked after the registration is saved, in a transaction of its own: inside the SERIALIZABLE one it made all
+   * registrations of a campaign depend on each other, and PostgreSQL cancelled some until their attempts ran out. Only
+   * a hint, so when it can't be read, or takes too long, the answer goes without it: the registration stands, and the
+   * volunteer must not wait for a database that has stopped answering.
+   */
+  private async withDuplicateHint(registered: OutreachRegistrationCase,
+    context: DataAccessContext): Promise<OutreachRegistrationCase> {
+    if (!registered.campaignId) return registered;
+    try {
+      const possibleDuplicate = await withinBudget(this.database.withTransaction(context,
+        (client) => this.possibleDuplicate(client, registered, context.facilityId)), DUPLICATE_HINT_BUDGET_MS);
+      return { ...registered, possibleDuplicate };
+    } catch (error) {
+      this.logger.warn({ event: 'outreach.registration.duplicate-hint-failed', caseId: registered.id,
+        correlationId: context.correlationId,
+        exceptionType: error instanceof Error ? error.constructor.name : 'UnknownException' });
+      return registered;
     }
   }
 
@@ -184,6 +220,22 @@ export class OutreachService {
     if (!input.campaignId) {
       throw new DomainProblem(422, 'OUTREACH_CAMPAIGN_REQUIRED', 'Choose the campaign this person is being registered in.');
     }
+    this.assertRegistrationConsent(input);
+    if (input.operationalNotes && input.operationalNotes.length > OUTREACH_NOTES_LIMIT) {
+      throw new DomainProblem(422, 'OUTREACH_NOTES_TOO_LONG',
+        `Keep notes to ${OUTREACH_NOTES_LIMIT} characters, and do not write diagnoses.`);
+    }
+  }
+
+  /**
+   * The volunteer's consent safeguards, before anything is written: the
+   * person's agreement, and a parent's or guardian's name for anyone under
+   * 18. An outreach group's registration takes them inside
+   * assertTenantRegistration; a community health worker's registration
+   * (CHW-1) takes them alone. The database checks the guardian's name again
+   * when the consent row is written (0115).
+   */
+  private assertRegistrationConsent(input: Pick<CreateRegistrationCaseDto, 'consent' | 'ageYears'>): void {
     if (!input.consent) {
       throw new DomainProblem(422, 'OUTREACH_CONSENT_REQUIRED',
         'Read the notice to the person and record how they agreed before registering them.');
@@ -192,24 +244,24 @@ export class OutreachService {
       throw new DomainProblem(422, 'OUTREACH_CONSENT_GUARDIAN_REQUIRED',
         'This person is under 18. Enter the name of the parent or guardian who agreed.');
     }
-    if (input.operationalNotes && input.operationalNotes.length > OUTREACH_NOTES_LIMIT) {
-      throw new DomainProblem(422, 'OUTREACH_NOTES_TOO_LONG',
-        `Keep notes to ${OUTREACH_NOTES_LIMIT} characters, and do not write diagnoses.`);
-    }
   }
 
   /**
    * A hint, never a refusal (field critique): another registration in the
-   * same campaign has the same phone, or the same name and age. Read as the
-   * caller, so it sees only what the caller may see.
+   * same campaign has the same phone, or the same name and age. The phone of
+   * a person under 18 is not compared, on either side: it is usually the
+   * parent's, shared by brothers and sisters. Read as the caller, so it sees
+   * only what the caller may see.
    */
-  private async possibleDuplicate(client: PoolClient, row: RegistrationRow): Promise<boolean> {
+  private async possibleDuplicate(client: PoolClient, registered: OutreachRegistrationCase,
+    facilityId: string): Promise<boolean> {
+    const { id, campaignId, phone, fullName, ageYears } = registered;
     const result = await client.query<{ found: boolean }>(`select exists (
         select 1 from outreach.registration_cases other
          where other.campaign_id=$1 and other.facility_id=$2 and other.id<>$3
-           and ((other.phone is not null and other.phone=$4)
+           and ((other.phone is not null and other.phone=$4 and other.age_years>=18)
              or (lower(btrim(other.full_name))=lower(btrim($5)) and other.age_years=$6))
-      ) as found`, [row.campaign_id, row.facility_id, row.id, row.phone, row.full_name, row.age_years]);
+      ) as found`, [campaignId, facilityId, id, ageYears < 18 ? null : phone, fullName, ageYears]);
     return result.rows[0]?.found === true;
   }
 
@@ -336,6 +388,55 @@ export class OutreachService {
   }
 
   /**
+   * Corrects a registration's age (0180), and answers the registration. The registration is locked first, so what is
+   * compared here is what the correction changes; every read after the lock is fresh (READ COMMITTED). The insert is
+   * the correction: the database checks it, keeps it, and changes the age with it. The same key and body answer the
+   * registration as it is now; the same key with another body is 409 IDEMPOTENCY_CONFLICT. After the campaign's end a
+   * caller who may not correct a saved result may not correct the age either (ended-campaign.ts).
+   */
+  async correctAge(caseId: string, input: CorrectRegistrationAgeDto, idempotencyKey: string,
+    context: DataAccessContext): Promise<OutreachRegistrationCase> {
+    const { ageYears, expectedAgeYears } = input;
+    const guardianName = input.guardianName ?? null;
+    const digest = requestDigest('outreach.registration-case.correct-age',
+      { caseId, ageYears, expectedAgeYears, guardianName });
+    try {
+      return await this.database.withTransaction(context, async (client) => {
+        const current = (await client.query<RegistrationRow>(
+          'select * from outreach.registration_cases where id=$1 for no key update', [caseId])).rows[0];
+        if (!current) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
+          'The Outreach registration case was not found');
+        if (current.full_name === '[redacted]') throw ageOfRemovedRegistration();
+        const earlier = (await client.query<{ request_sha256: string }>(`select request_sha256
+          from outreach.registration_age_corrections where facility_id=$1 and corrected_by_account_id=$2
+          and idempotency_key=$3`, [context.facilityId, context.actor.accountId, idempotencyKey])).rows[0];
+        if (earlier && earlier.request_sha256 !== digest) throw new DomainProblem(409, 'IDEMPOTENCY_CONFLICT',
+          'The Idempotency-Key belongs to a different Outreach request');
+        const saved = Number(current.age_years);
+        if (earlier || saved === ageYears) return this.find(client, caseId);
+        if (saved !== expectedAgeYears) throw ageChanged(saved);
+        const end = await lockCampaignEnd(client, current.campaign_id, context);
+        if (savedResultsKept(end, context, this.endedCampaignRules)) throw savedAgeKept(end);
+        await client.query(`insert into outreach.registration_age_corrections (
+          registration_case_id,facility_id,previous_age_years,new_age_years,guardian_name,
+          corrected_by_account_id,corrected_by_membership_id,idempotency_key,request_sha256
+        ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [caseId, context.facilityId, saved, ageYears, guardianName, context.actor.accountId, context.membershipId,
+          idempotencyKey, digest]);
+        await this.audit.recordWithClient(client, context, 'outreach.registration-case.age-corrected', caseId,
+          current.resolved_patient_id ?? undefined);
+        return this.find(client, caseId);
+      });
+    } catch (error) {
+      // The key was used at the same moment for another registration.
+      this.translateConflict(error, 'IDEMPOTENCY_CONFLICT',
+        'The Idempotency-Key belongs to a different Outreach request');
+      this.translateCampaignRefusal(error);
+      throw ageCorrectionRefusal(error) ?? outreachRuleProblem(error) ?? error;
+    }
+  }
+
+  /**
    * The screening of a registration (0118), or null when none was recorded,
    * with what the routes offer (ScreeningOffers). 404 when the session cannot
    * see the registration. One audit row (ids only).
@@ -359,7 +460,11 @@ export class OutreachService {
    * (no If-Match), the next version on an update (If-Match the current one).
    * The last save's Idempotency-Key and digest are kept on the row: the same
    * key and body answer the current screening (200), the same key with another
-   * body 409 IDEMPOTENCY_CONFLICT.
+   * body 409 IDEMPOTENCY_CONFLICT. The registration's campaign is locked and
+   * checked before anything is written, except for a first save, which its end
+   * does not decide: after its end a caller who may not correct keeps every
+   * saved value (ended-campaign.ts), and a save that would change nothing
+   * writes nothing and answers the current screening.
    */
   async saveScreening(caseId: string, input: SaveRegistrationScreeningDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<ScreeningSaveResult> {
@@ -369,7 +474,7 @@ export class OutreachService {
     const digest = requestDigest('registration_screening_save', screeningDigestPayload(caseId, fields, given));
     try {
       return await this.database.withTransaction(context, async (client): Promise<ScreeningSaveResult> => {
-        await this.assertCaseVisible(client, caseId);
+        const campaignId = await this.assertCaseVisible(client, caseId);
         const current = (await client.query<ScreeningRow>(`select * from outreach.registration_screenings
           where registration_case_id=$1 for update`, [caseId])).rows[0];
         if (current && current.idempotency_key === idempotencyKey) {
@@ -378,13 +483,28 @@ export class OutreachService {
           return { status: 200, screening: registrationScreening(current) };
         }
         // The 0170 checks a save leaves out keep their stored values (INTERFACE_CONTRACT §48.2).
-        const merged = mergeScreening(fields, given, current);
+        let merged = mergeScreening(fields, given, current);
         assertScreeningPlausible(merged);
-        const values = screeningValues(merged);
-        let row: ScreeningRow | undefined;
         if (!current) {
           if (expectedVersion !== undefined) throw new DomainProblem(412, 'VERSION_CONFLICT',
             'The screening changed; reload before saving');
+        } else {
+          if (expectedVersion === undefined) throw new DomainProblem(409, 'OUTREACH_SCREENING_EXISTS',
+            'This person already has a screening; reload it and save your changes over it');
+          if (Number(current.version) !== expectedVersion) throw new DomainProblem(412, 'VERSION_CONFLICT',
+            'The screening changed; reload before saving');
+        }
+        // With nothing saved yet the end decides nothing (a late first value is accepted), so the campaign isn't locked.
+        const end = !current && this.endedCampaignRules.lateFirstValues ? null
+          : await lockCampaignEnd(client, campaignId, context);
+        if (savedResultsKept(end, context, this.endedCampaignRules)) {
+          const after = screeningAfterEnd(end, merged, current, this.endedCampaignRules);
+          if (current && !after.changed) return { status: 200, screening: registrationScreening(current) };
+          merged = after.fields;
+        }
+        const values = screeningValues(merged);
+        let row: ScreeningRow | undefined;
+        if (!current) {
           row = (await client.query<ScreeningRow>(`insert into outreach.registration_screenings (
             registration_case_id,facility_id,${SCREENING_COLUMNS},version,
             recorded_by_account_id,recorded_by_membership_id,updated_by_account_id,updated_by_membership_id,
@@ -395,10 +515,6 @@ export class OutreachService {
           [caseId, context.facilityId, ...values, context.actor.accountId, context.membershipId,
             idempotencyKey, digest])).rows[0];
         } else {
-          if (expectedVersion === undefined) throw new DomainProblem(409, 'OUTREACH_SCREENING_EXISTS',
-            'This person already has a screening; reload it and save your changes over it');
-          if (Number(current.version) !== expectedVersion) throw new DomainProblem(412, 'VERSION_CONFLICT',
-            'The screening changed; reload before saving');
           row = (await client.query<ScreeningRow>(`update outreach.registration_screenings set
             bp_systolic=$2,bp_diastolic=$3,pulse_bpm=$4,temperature_c=$5,weight_kg=$6,height_cm=$7,
             glucose_value=$8,glucose_unit=$9,glucose_timing=$10,malaria_rdt=$11,hearing_left=$12,hearing_right=$13,
@@ -425,11 +541,13 @@ export class OutreachService {
     }
   }
 
-  /** 404 unless the session can see the registration (its row-level security). */
-  private async assertCaseVisible(client: PoolClient, caseId: string): Promise<void> {
-    const result = await client.query('select id from outreach.registration_cases where id=$1', [caseId]);
-    if (!result.rows[0]) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
+  /** The registration's campaign (null for none); 404 unless the session can see it (its row-level security). */
+  private async assertCaseVisible(client: PoolClient, caseId: string): Promise<string | null> {
+    const row = (await client.query<{ id: string; campaign_id: string | null }>(
+      'select id,campaign_id from outreach.registration_cases where id=$1', [caseId])).rows[0];
+    if (!row) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
       'The Outreach registration case was not found');
+    return row.campaign_id ?? null;
   }
 
   async listCampaigns(context: DataAccessContext): Promise<readonly OutreachCampaign[]> {
@@ -626,10 +744,12 @@ export class OutreachService {
    * (0110: campaign_members forces row-level security and has no UPDATE
    * policy, so before 0110 its membership lock refused every campaign
    * registration under a migration owner without BYPASSRLS); its refusal
-   * answers 403 like this check. The campaign lock needs the campaign UPDATE
-   * policy, so it relies on every role with outreach.registration.write also
-   * holding outreach.campaign.write (runtime-command-privileges.integration.sql
-   * checks this); without it the lock returns no row and the request is refused.
+   * answers 403 like this check. The campaign lock needs one of the campaign's
+   * UPDATE policies: 0038's for a holder of outreach.campaign.write, and 0115's
+   * outreach_campaigns_member_lock for a member of the campaign who holds only
+   * outreach.registration.write (outreach_volunteer, community_health_worker;
+   * runtime-command-privileges.integration.sql checks both). Without either the
+   * lock returns no row and the request is refused.
    */
   private async assertCampaignAcceptsRegistration(client: PoolClient, campaignId: string,
     context: DataAccessContext): Promise<void> {
@@ -690,7 +810,8 @@ export class OutreachService {
   /**
    * No contact at all (0120): Identity creates the Health ID with no account
    * and a one-time claim code; 201 { healthId, claimCode, claimExpiresAt,
-   * registration }. The claim code passes through and is never stored,
+   * registration }. For a person under 18 there is no claim code: both are
+   * null (0181). The claim code passes through and is never stored,
    * logged or audited here. A second call finds the Health ID created and
    * Identity answers 409 OUTREACH_HEALTH_ID_ALREADY_CREATED with it only.
    *
@@ -720,7 +841,7 @@ export class OutreachService {
         correlationId: context.correlationId,
         exceptionType: error instanceof Error ? error.constructor.name : 'UnknownException' });
       registration = { ...before, healthId: created.healthId, healthIdCreatedByOutreach: true,
-        healthIdStatus: 'unclaimed' };
+        healthIdStatus: created.claimCode === null ? 'made' : 'unclaimed' };
     }
     return { healthId: created.healthId, claimCode: created.claimCode, claimExpiresAt: created.claimExpiresAt,
       registration };
